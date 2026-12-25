@@ -12,6 +12,7 @@ import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 import 'package:ku_gou_music/views/home/pc/layout/layout.dart';
 import 'package:ku_gou_music/views/home/pc/layout/sidebar.dart';
+import 'package:ku_gou_music/views/home/pc/router/config.dart' as router_config;
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:ku_gou_music/views/settings/settings.dart';
 import 'package:layout/layout.dart';
@@ -63,7 +64,7 @@ void main() {
     }
   });
 
-  testWidgets('PC 进入设置页隐藏应用侧栏与底栏全屏展示，返回后恢复', (tester) async {
+  testWidgets('设置页作为根路由全屏覆盖壳层，返回后壳层与侧栏状态保持原状', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -74,54 +75,44 @@ void main() {
         theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFFF5E8A)),
         ),
+        routes: router_config.appRoutes,
         home: const Layout(child: HomePage()),
       ),
     );
     await _pumpFrames(tester, 10);
 
-    // 初始侧边栏展开（200px），底栏可见
     final sidebarClip = find
         .ancestor(of: find.byType(Sidebar), matching: find.byType(ClipRect))
         .first;
     expect(tester.getSize(sidebarClip).width, closeTo(200, 0.5));
-    expect(
-      tester
-          .widget<AnimatedOpacity>(
-            find.ancestor(
-              of: find.byType(BottomControl),
-              matching: find.byType(AnimatedOpacity),
-            ),
-          )
-          .opacity,
-      1.0,
-    );
+    expect(find.byType(BottomControl), findsOneWidget);
 
-    // 点击侧栏底部「设置」入口
     final settingsEntry = find.descendant(
       of: find.byType(Sidebar),
       matching: find.text('设置'),
     );
-    expect(settingsEntry, findsOneWidget);
     await tester.tap(settingsEntry);
     await _pumpFrames(tester, 12);
 
-    // 设置页占满整个窗口，应用侧栏宽度归零，底栏隐藏
+    // 根路由设置页全屏覆盖整个窗口（侧栏/底栏保留在下方 Offstage 中）
     final router = Get.find<LocalRouterController>();
-    expect(router.currentRoute, '/settings');
+    expect(Get.currentRoute, '/settings');
+    expect(router.currentRoute, '/home');
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(tester.getSize(find.byType(SettingsPage)), const Size(1280, 800));
-    expect(tester.getSize(sidebarClip).width, closeTo(0, 0.5));
-    expect(
-      tester
-          .widget<AnimatedOpacity>(
-            find.ancestor(
-              of: find.byType(BottomControl),
-              matching: find.byType(AnimatedOpacity),
-            ),
-          )
-          .opacity,
-      0.0,
+    expect(find.byType(Sidebar), findsNothing);
+    final sidebarBehindRoute = find
+        .byType(Sidebar, skipOffstage: false)
+        .evaluate()
+        .single;
+    final sidebarBox = sidebarBehindRoute.renderObject as RenderBox;
+    expect(sidebarBox.size.width, closeTo(200, 0.5));
+    expect(find.byType(BottomControl), findsNothing);
+    final settingsRoute = ModalRoute.of(
+      tester.element(find.byType(SettingsPage)),
     );
+    expect(settingsRoute, isA<PageRoute<dynamic>>());
+    expect(settingsRoute?.settings.name, '/settings');
 
     // 切换分组并点击整张卡片切换开关
     final soundTab = find.descendant(
@@ -139,22 +130,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(settings.values['greetings'], 'on');
 
-    // 点击顶栏返回按钮返回上一页，应用侧栏与底栏恢复
+    // 点击顶栏返回按钮 pop 根路由，壳层原样恢复
     await tester.tap(find.byKey(const ValueKey('settingsBackButton')));
     await _pumpFrames(tester, 12);
+    expect(Get.currentRoute, isNot('/settings'));
+    expect(find.byType(SettingsPage), findsNothing);
     expect(router.currentRoute, '/home');
     expect(tester.getSize(sidebarClip).width, closeTo(200, 0.5));
-    expect(
-      tester
-          .widget<AnimatedOpacity>(
-            find.ancestor(
-              of: find.byType(BottomControl),
-              matching: find.byType(AnimatedOpacity),
-            ),
-          )
-          .opacity,
-      1.0,
-    );
+    expect(find.byType(BottomControl), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -244,4 +227,126 @@ void main() {
     await _pumpFrames(tester, 6);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('小屏自动收起侧栏为图标栏，支持手动展开与跨断点自动恢复', (tester) async {
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Get.put(
+      LocalRouterController(
+        initialRoute: '/home',
+        routes: {
+          '/home': (_) => const Scaffold(body: Text('home-stub')),
+          '/discover': (_) => const Scaffold(body: Text('discover-stub')),
+        },
+      ),
+    );
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        routes: router_config.appRoutes,
+        home: const Layout(child: HomePage()),
+      ),
+    );
+    await _pumpFrames(tester, 10);
+
+    final sidebarFinder = find.byType(Sidebar);
+    expect(
+      tester.getSize(sidebarFinder).width,
+      closeTo(Sidebar.collapsedWidth, 0.5),
+    );
+    expect(find.text('首页'), findsNothing);
+    expect(find.text('home-stub'), findsOneWidget);
+
+    // 手动展开
+    await tester.tap(find.byKey(const ValueKey('sidebarCollapseToggle')));
+    await _pumpFrames(tester, 10);
+    expect(tester.getSize(sidebarFinder).width, closeTo(Sidebar.width, 0.5));
+    expect(find.text('首页'), findsOneWidget);
+
+    // 手动收起
+    await tester.tap(find.byKey(const ValueKey('sidebarCollapseToggle')));
+    await _pumpFrames(tester, 10);
+    expect(
+      tester.getSize(sidebarFinder).width,
+      closeTo(Sidebar.collapsedWidth, 0.5),
+    );
+
+    // 拉宽跨过断点后回到自动展开，再缩小自动收起
+    tester.view.physicalSize = const Size(1280, 800);
+    await _pumpFrames(tester, 10);
+    expect(tester.getSize(sidebarFinder).width, closeTo(Sidebar.width, 0.5));
+
+    tester.view.physicalSize = const Size(880, 700);
+    await _pumpFrames(tester, 10);
+    expect(
+      tester.getSize(sidebarFinder).width,
+      closeTo(Sidebar.collapsedWidth, 0.5),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('一级 Tab 切换不压入 Navigator 栈且保留已访问页面状态', (tester) async {
+    final router = Get.put(
+      LocalRouterController(
+        initialRoute: '/home',
+        routes: {
+          '/home': (_) => const _CounterTab(),
+          '/discover': (_) => const Scaffold(body: Text('tab-discover')),
+          '/recently': (_) => const Scaffold(body: Text('tab-recently')),
+        },
+      ),
+    );
+
+    await tester.pumpWidget(
+      const GetMaterialApp(home: Scaffold(body: LocalRouter())),
+    );
+    await _pumpFrames(tester, 4);
+
+    await tester.tap(find.text('count:0'));
+    await _pumpFrames(tester, 2);
+    expect(find.text('count:1'), findsOneWidget);
+
+    for (var i = 0; i < 4; i++) {
+      router.navigateTo('/discover');
+      await _pumpFrames(tester, 2);
+      expect(find.text('tab-discover'), findsOneWidget);
+      expect(find.text('count:1'), findsNothing);
+
+      router.navigateTo('/recently');
+      await _pumpFrames(tester, 2);
+      expect(find.text('tab-recently'), findsOneWidget);
+
+      router.navigateTo('/home');
+      await _pumpFrames(tester, 2);
+      expect(find.text('count:1'), findsOneWidget);
+    }
+
+    final context = tester.element(find.byType(LocalRouter));
+    expect(Navigator.of(context).canPop(), isFalse);
+    expect(router.canBack.value, isFalse);
+    expect(router.openRouteList, hasLength(3));
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _CounterTab extends StatefulWidget {
+  const _CounterTab();
+
+  @override
+  State<_CounterTab> createState() => _CounterTabState();
+}
+
+class _CounterTabState extends State<_CounterTab> {
+  int _count = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: () => setState(() => _count++),
+      child: Text('count:$_count'),
+    );
+  }
 }

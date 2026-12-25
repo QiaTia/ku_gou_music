@@ -15,12 +15,27 @@ class MobileLayoutPage extends StatefulWidget {
 }
 
 class _MobileLayoutPageState extends State<MobileLayoutPage> {
-  int _currentIndex = 0;
+  static const _tabPaths = ['/home', '/discover', '/recently', '/my'];
+
   DateTime? currentBackPressTime;
-  final musicController = Get.put(MusicController());
+  late final MusicController musicController;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Get.isRegistered<LocalRouterController>()) {
+      Get.put(
+        LocalRouterController(initialRoute: initialRoute, routes: routes),
+      );
+    }
+    if (!Get.isRegistered<MusicController>()) {
+      Get.put(MusicController());
+    }
+    musicController = Get.find<MusicController>();
+  }
 
   bool closeOnConfirm() {
-    DateTime now = DateTime.now();
+    final now = DateTime.now();
     if (currentBackPressTime == null ||
         now.difference(currentBackPressTime!) > const Duration(seconds: 4)) {
       currentBackPressTime = now;
@@ -38,48 +53,63 @@ class _MobileLayoutPageState extends State<MobileLayoutPage> {
 
   @override
   Widget build(BuildContext context) {
-    final routerController = Get.put(
-      LocalRouterController(initialRoute: initialRoute, routes: routes),
-    );
+    final routerController = Get.find<LocalRouterController>();
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        final rootNavigator = Navigator.of(context, rootNavigator: true);
+        // 正常情况下根路由（搜索/设置/详情等）位于最上层时会直接由框架 pop；
+        // 这里兜底确保内层返回绝不会误触发退出确认。
+        if (rootNavigator.canPop()) {
+          rootNavigator.pop();
+          return;
+        }
+        // 已在首页之外的 Tab：先回到首页 Tab，而不是直接退出应用。
+        if (routerController.currentRoute != initialRoute) {
+          routerController.navigateTo(initialRoute);
+          return;
+        }
         if (closeOnConfirm()) {
           SystemNavigator.pop();
         }
       },
       child: Scaffold(
         extendBody: true,
-        body: LocalRouter(),
+        body: const LocalRouter(),
         bottomNavigationBar: _buildBottomSheet(context, routerController),
       ),
     );
   }
 
   /// 底部悬浮液态玻璃 TabBar（移动端不需要播放信息条，仅保留 TabBar）
-  Widget _buildBottomSheet(BuildContext context, LocalRouterController routerController) {
+  Widget _buildBottomSheet(
+    BuildContext context,
+    LocalRouterController routerController,
+  ) {
     return SafeArea(
       top: false,
       child: Container(
         height: 84,
         padding: const EdgeInsets.only(bottom: 10),
         alignment: Alignment.bottomCenter,
-        child: LiquidGlassBottomBar(
-          currentIndex: _currentIndex,
-          musicController: musicController,
-          onTap: (index) {
-            // 我的（末位 Tab）需要登录态
-            if (index == 3 && userInstance.token.isEmpty) {
-              Get.toNamed('/login');
-              return;
-            }
-            final paths = ['/home', '/discover', '/recently', '/my'];
-            routerController.navigateTo(paths[index]);
-            setState(() => _currentIndex = index);
-          },
-        ),
+        child: Obx(() {
+          final index = _tabPaths.indexOf(routerController.currentRoute);
+          final currentIndex = index < 0 ? 0 : index;
+          return LiquidGlassBottomBar(
+            currentIndex: currentIndex,
+            musicController: musicController,
+            onTap: (tapIndex) {
+              // 我的（末位 Tab）需要登录态
+              if (tapIndex == 3 && userInstance.token.isEmpty) {
+                Get.toNamed('/login');
+                return;
+              }
+              routerController.navigateTo(_tabPaths[tapIndex]);
+            },
+          );
+        }),
       ),
     );
   }

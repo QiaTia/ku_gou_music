@@ -6,19 +6,14 @@ import 'package:get_storage/get_storage.dart';
 import 'package:ku_gou_music/api/login/register_dev.dart';
 import 'package:ku_gou_music/config/config.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
-import 'package:ku_gou_music/views/artist/artist.dart';
 import 'package:ku_gou_music/views/home/mobile/layout.dart';
-import 'package:ku_gou_music/views/mv/mv.dart';
-import 'package:ku_gou_music/views/playlist/playlist.dart';
+import 'package:ku_gou_music/views/home/pc/router/config.dart' as router_config;
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'package:layout/layout.dart';
 import 'bindings/music_binding.dart';
 import 'i18n/app_translations.dart';
 import 'services/window_service.dart';
-import 'views/music/player_screen.dart';
-import 'views/music/playlist_screen.dart';
 import 'views/home/pc/layout/layout.dart';
-import 'views/login/login_page.dart';
 import 'store/user.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'services/song_cache_service.dart';
@@ -33,13 +28,10 @@ class DesktopScrollBehavior extends MaterialScrollBehavior {
 }
 
 void main() async {
-
   // video_player 官方插件不支持 Windows 桌面，仅 Windows 接入 media_kit 后端
   // Android / iOS / macOS 使用 video_player 官方实现（无需 libmpv.so，
   // 否则会在 runApp 前因缺少 media_kit 原生库导致启动中断、卡在首屏）
-  VideoPlayerMediaKit.ensureInitialized(
-    windows: true,
-  );
+  VideoPlayerMediaKit.ensureInitialized(windows: true);
 
   // 1. 初始化后台播放 (必须在 runApp 之前)
   await JustAudioBackground.init(
@@ -72,7 +64,8 @@ void main() async {
   await WindowService.instance.init(
     nativeTitleBar:
         (settingsBox.read<String>('nativeTitleBar') ?? 'off') == 'on',
-    minimizeToTray: (settingsBox.read<String>('minimizeToTray') ?? 'on') == 'on',
+    minimizeToTray:
+        (settingsBox.read<String>('minimizeToTray') ?? 'on') == 'on',
     customTrayMenu:
         (settingsBox.read<String>('customTrayMenu') ?? 'native') == 'custom',
   );
@@ -110,8 +103,6 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
-    final isMobile = size.width < size.height;
     final settings = Get.find<SettingsController>();
 
     return Layout(
@@ -140,42 +131,17 @@ class MyApp extends StatelessWidget {
             theme: _buildTheme(settings, Brightness.light),
             darkTheme: _buildTheme(settings, Brightness.dark),
             initialBinding: MusicBinding(),
-            home: isMobile ? const MobileLayoutPage() : const HomePage(),
+            // 在 MaterialApp 内读取 MediaQuery，窗口缩放/旋转时可正确重建壳层
+            home: Builder(
+              builder: (context) {
+                final size = MediaQuery.sizeOf(context);
+                return size.width < size.height
+                    ? const MobileLayoutPage()
+                    : const HomePage();
+              },
+            ),
             navigatorObservers: [routeObserver],
-            routes: {
-              '/player': (context) => MusicPlayerScreen(),
-              '/playlist': (context) => const CurrentPlaylistScreen(),
-              '/login': (context) => const LoginPage(),
-              '/playlist/detail': (context) {
-                final args =
-                    ModalRoute.of(context)?.settings.arguments
-                        as Map<String, dynamic>?;
-                return PlaylistScreen(
-                  name: args?['name'],
-                  id: args?['id'],
-                  pic: args?['pic'],
-                );
-              },
-              '/artist/detail': (context) {
-                final args =
-                    ModalRoute.of(context)?.settings.arguments
-                        as Map<String, dynamic>?;
-                return ArtistScreen(
-                  singerid:
-                      (args?['singerid'] is num) ? args!['singerid'].toInt() : 0,
-                  initialFollowed: args?['unfollow'] == true,
-                );
-              },
-              '/mv': (context) {
-                final args =
-                    ModalRoute.of(context)?.settings.arguments
-                        as Map<String, dynamic>?;
-                return MvScreen(
-                  hash: args?['hash']?.toString() ?? '',
-                  title: args?['title']?.toString() ?? '视频播放'.tr,
-                );
-              },
-            },
+            routes: router_config.appRoutes,
           );
         },
       ),

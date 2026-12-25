@@ -1,6 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:ku_gou_music/views/home/pc/router/router.dart';
+import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/discover_new_album_content.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/discover_new_song_content.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/discover_playlist_content.dart';
@@ -8,12 +10,7 @@ import 'package:ku_gou_music/views/home/pc/ranking/ranking.controller.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/ranking_content.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/ranking_layout.dart';
 
-/// 发现页（对应 MoeKoeMusic 的 Discover.vue）
-///
-/// 四个内容 Tab：发现歌单 / 音乐榜单 / 新碟上架 / 新歌速递
-/// 头部随滚动折叠：
-/// - 未滚动：两行（图标行 + 整行 Tab 切换器）
-/// - 滚动后：单行（返回图标 + 居中紧凑 Tab + 设置图标）
+/// 发现页：统一头部 + 四个保活内容板块（发现歌单 / 音乐榜单 / 新碟上架 / 新歌速递）
 class RankingPage extends StatefulWidget {
   const RankingPage({super.key});
 
@@ -27,46 +24,31 @@ class _RankingPageState extends State<RankingPage> {
   @override
   void initState() {
     super.initState();
-    // permanent：Navigator 栈中可能共存多个本页实例（push 多次），
-    // 全局单例避免被某个实例的 dispose 误删导致其他实例失效
-    controller = Get.put(DiscoverController(), permanent: true);
-  }
-
-  @override
-  void dispose() {
-    // DiscoverController 为 permanent 注册，不在此删除
-    super.dispose();
+    controller = Get.isRegistered<DiscoverController>()
+        ? Get.find<DiscoverController>()
+        : Get.put(DiscoverController(), permanent: true);
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            const _CollapsingHeader(),
+            const _DiscoverHeader(),
             Expanded(
               child: Padding(
                 padding: DiscoverLayout.contentPadding(context),
                 child: Stack(
                   children: [
-                    Obx(() {
-                      switch (controller.activeTab.value) {
-                        case DiscoverTab.playlist:
-                          return const DiscoverPlaylistContent();
-                        case DiscoverTab.ranking:
-                          return const RankingContent();
-                        case DiscoverTab.newAlbum:
-                          return const DiscoverNewAlbumContent();
-                        case DiscoverTab.newSong:
-                          return const DiscoverNewSongContent();
-                      }
-                    }),
+                    const _DiscoverTabViews(),
                     Positioned(
-                      right: 0,
-                      // 移动端底部有悬浮 TabBar（外层 extendBody），按钮需上移避让
-                      bottom: DiscoverLayout.isCompact(context) ? 76 : 0,
+                      right: 4,
+                      bottom: DiscoverLayout.bottomInset(context) - 12,
                       child: const _BackToTopButton(),
                     ),
                   ],
@@ -80,253 +62,538 @@ class _RankingPageState extends State<RankingPage> {
   }
 }
 
-/// 折叠吸顶头部
-class _CollapsingHeader extends StatelessWidget {
-  const _CollapsingHeader();
+class _DiscoverHeader extends StatelessWidget {
+  const _DiscoverHeader();
 
-  /// 触发折叠的滚动偏移阈值
-  static const double _collapseThreshold = 50;
+  static String _subtitleFor(DiscoverTab tab) {
+    switch (tab) {
+      case DiscoverTab.playlist:
+        return '按风格与场景，淘到对味的歌单'.tr;
+      case DiscoverTab.ranking:
+        return '跟随热榜，听见当下的流行风向'.tr;
+      case DiscoverTab.newAlbum:
+        return '新鲜发行的专辑，从第一首听完整张'.tr;
+      case DiscoverTab.newSong:
+        return '刚刚上线的单曲，抢先听新歌'.tr;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final controller = Get.find<DiscoverController>();
-    final router = Get.find<LocalRouterController>();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final size = MediaQuery.of(context).size;
-    final isMobile = size.width < size.height;
-
-    // 返回图标（沿用 TitleBar 逻辑：桌面端且可返回时显示）
-    Widget backIcon() => SizedBox(
-          width: 48,
-          height: 48,
-          child: Obx(() => router.canBack.value && !isMobile
-              ? IconButton(
-                  onPressed: router.goBack,
-                  icon: const Icon(Icons.arrow_back),
-                )
-              : const SizedBox.shrink()),
-        );
-
-    // 设置图标
-    Widget setIcon() => IconButton(
-          onPressed: () {},
-          icon: Icon(
-            Icons.settings_outlined,
-            size: 20,
-            color: isDark ? Colors.white70 : Colors.black54,
-          ),
-        );
+    final isCompact = DiscoverLayout.isCompact(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final sidePadding = isCompact ? 14.0 : 24.0;
 
     return Obx(() {
-      final collapsed = controller.scrollOffset.value > _collapseThreshold;
+      // 必须在 Obx 同步作用域内读取，LayoutBuilder 回调属于布局阶段
+      final activeTab = controller.activeTab.value;
+      // 跟随当前板块列表滚动偏移 1:1 收起标题区，四个 Tab 缩小吸顶
+      final scrollOffset = controller.scrollOffset.value;
+      final collapseDistance = isCompact ? 72.0 : 90.0;
+      final p = (scrollOffset / collapseDistance).clamp(0.0, 1.0);
 
-      return AnimatedCrossFade(
-        duration: const Duration(milliseconds: 250),
-        reverseDuration: const Duration(milliseconds: 250),
-        sizeCurve: Curves.easeOutCubic,
-        firstCurve: Curves.easeOut,
-        secondCurve: Curves.easeOut,
-        crossFadeState:
-            collapsed ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-        // 未滚动：图标行 + 整行 Tab
-        firstChild: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  backIcon(),
-                  const Spacer(),
-                  setIcon(),
-                ],
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(8, 8, 8, 16),
-                child: _DiscoverSwitch(),
-              ),
-            ],
-          ),
-        ),
-        // 滚动后：单行（返回 + 居中紧凑 Tab + 设置）
-        secondChild: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-          child: Row(
-            children: [
-              backIcon(),
-              Expanded(
-                // 窄屏（手机）下 420 固定宽会顶破行约束，按可用宽度收敛
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width =
-                        constraints.maxWidth < 420 ? constraints.maxWidth : 420.0;
-                    return Center(
-                      child: SizedBox(
-                        width: width,
-                        child: const _DiscoverSwitch(),
+      final topBlockHeight = 56.0;
+      final gap = isCompact ? 8.0 : 10.0;
+      final tabHeight = 46.0 - 8.0 * p;
+      final topPad = (isCompact ? 12.0 : 16.0) - 9.0 * p;
+      final bottomPad = (isCompact ? 10.0 : 12.0) - 6.0 * p;
+      final headerHeight =
+          topPad +
+          topBlockHeight * (1 - p) +
+          gap * (1 - p) +
+          tabHeight +
+          bottomPad +
+          1.0; // 底部 1px 边框占位
+
+      return LayoutBuilder(
+        builder: (context, outerConstraints) {
+          final maxInnerWidth = outerConstraints.maxWidth - sidePadding * 2;
+          final showPinnedExtras = maxInnerWidth >= 820;
+          final showInlineSearch = maxInnerWidth >= 760;
+          final rowWidth = math.min(
+            isCompact ? maxInnerWidth : 680.0,
+            maxInnerWidth,
+          );
+
+          final topRow = SizedBox(
+            height: topBlockHeight,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '发现'.tr,
+                        style: TextStyle(
+                          height: 1.2,
+                          fontSize: isCompact ? 23 : 25,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: onSurface.withValues(alpha: 0.92),
+                        ),
                       ),
-                    );
-                  },
+                      const SizedBox(height: 3),
+                      Text(
+                        _subtitleFor(activeTab),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.2,
+                          color: onSurface.withValues(alpha: 0.52),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (showInlineSearch) ...[
+                  TitleSearchField(
+                    hintText: '搜索歌曲'.tr,
+                    width: maxInnerWidth < 980 ? 180 : 230,
+                  ),
+                  const SizedBox(width: 4),
+                ] else
+                  _HeaderActionButton(
+                    icon: Icons.search_rounded,
+                    tooltip: '搜索歌曲'.tr,
+                    onTap: () => Get.toNamed('/search'),
+                  ),
+                _HeaderActionButton(
+                  key: const ValueKey('discoverRefreshButton'),
+                  icon: Icons.refresh_rounded,
+                  tooltip: '刷新'.tr,
+                  onTap: controller.refreshCurrentTab,
+                ),
+                _HeaderActionButton(
+                  icon: Icons.settings_outlined,
+                  tooltip: '设置'.tr,
+                  onTap: () => Get.toNamed('/settings'),
+                ),
+              ],
+            ),
+          );
+
+          return Container(
+            key: const ValueKey('discoverStickyHeader'),
+            height: headerHeight,
+            clipBehavior: Clip.hardEdge,
+            decoration: BoxDecoration(
+              color: theme.scaffoldBackgroundColor,
+              border: Border(
+                bottom: BorderSide(
+                  color: onSurface.withValues(alpha: 0.06),
+                  width: 1,
                 ),
               ),
-              SizedBox(width: 48, child: Center(child: setIcon())),
-            ],
-          ),
-        ),
-      );
-    });
-  }
-}
-
-/// Tab 切换器（带滑动指示块）
-class _DiscoverSwitch extends StatelessWidget {
-  const _DiscoverSwitch();
-
-  // getter 每次访问时求值，.tr 随当前语言动态翻译
-  static List<(DiscoverTab, String)> get _tabs => [
-    (DiscoverTab.playlist, '发现歌单'.tr),
-    (DiscoverTab.ranking, '音乐榜单'.tr),
-    (DiscoverTab.newAlbum, '新碟上架'.tr),
-    (DiscoverTab.newSong, '新歌速递'.tr),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = Get.find<DiscoverController>();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primary = Theme.of(context).colorScheme.primary;
-    // 窄屏收窄字号，保证四个 Tab 文字不挤爆
-    final compact = DiscoverLayout.isCompact(context);
-    final fontSize = compact ? 12.5 : 14.0;
-
-    return Obx(() {
-      final activeIndex =
-          _tabs.indexWhere((t) => t.$1 == controller.activeTab.value).clamp(0, 3);
-
-      return Container(
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1D1F24) : const Color(0xFFF3F4F7),
-          border: Border.all(
-            color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE8EAF0),
-          ),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final pillWidth = (constraints.maxWidth - 10) / _tabs.length;
-            return SizedBox(
-              height: 34,
-              child: Stack(
-                children: [
-                  AnimatedPositioned(
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeOutCubic,
-                    left: 5 + activeIndex * pillWidth,
-                    top: 0,
-                    child: SizedBox(
-                      width: pillWidth,
-                      height: 34,
-                      child: Padding(
-                        padding: const EdgeInsets.all(2),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF2A2D35) : Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
+            ),
+            padding: EdgeInsets.fromLTRB(
+              sidePadding,
+              topPad,
+              sidePadding,
+              bottomPad,
+            ),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                width: math.max(0.0, rowWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      height: topBlockHeight * (1 - p),
+                      child: ClipRect(
+                        child: OverflowBox(
+                          minWidth: rowWidth,
+                          maxWidth: rowWidth,
+                          minHeight: topBlockHeight,
+                          maxHeight: topBlockHeight,
+                          alignment: Alignment.topCenter,
+                          child: Opacity(
+                            opacity: ((1 - p) * 1.6).clamp(0.0, 1.0),
+                            child: topRow,
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  Row(
-                    children: [
-                      for (final (index, tab) in _tabs.indexed)
-                        Expanded(
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => controller.switchTab(tab.$1),
-                              child: SizedBox(
-                                height: 40,
-                                child: Center(
-                                  child: Text(
-                                    tab.$2,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: fontSize,
-                                      fontWeight: FontWeight.w600,
-                                      color: index == activeIndex
-                                          ? primary
-                                          : isDark
-                                              ? Colors.white.withValues(alpha: 0.62)
-                                              : const Color(0xFF8B8F9C),
+                    SizedBox(height: gap * (1 - p)),
+                    SizedBox(
+                      height: tabHeight,
+                      child: Row(
+                        children: [
+                          if (showPinnedExtras)
+                            SizedBox(
+                              width: 52 * p,
+                              child: ClipRect(
+                                child: OverflowBox(
+                                  minWidth: 48,
+                                  maxWidth: 48,
+                                  minHeight: 32,
+                                  maxHeight: 32,
+                                  alignment: Alignment.centerLeft,
+                                  child: Opacity(
+                                    opacity: p,
+                                    child: Icon(
+                                      Icons.explore_rounded,
+                                      size: 22,
+                                      color: theme.colorScheme.primary,
                                     ),
                                   ),
                                 ),
                               ),
                             ),
+                          Expanded(
+                            child: _DiscoverTabBar(
+                              height: tabHeight,
+                              activeTab: activeTab,
+                              onSelect: controller.switchTab,
+                              compact: isCompact,
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                ],
+                          if (showPinnedExtras)
+                            SizedBox(
+                              width: 104 * p,
+                              child: ClipRect(
+                                child: OverflowBox(
+                                  minWidth: 104,
+                                  maxWidth: 104,
+                                  minHeight: 32,
+                                  maxHeight: 32,
+                                  alignment: Alignment.centerRight,
+                                  child: Opacity(
+                                    opacity: p,
+                                    child: IgnorePointer(
+                                      ignoring: p < 0.8,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          _CompactHeaderIcon(
+                                            icon: Icons.search_rounded,
+                                            tooltip: '搜索歌曲'.tr,
+                                            onTap: () => Get.toNamed('/search'),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          _CompactHeaderIcon(
+                                            icon: Icons.refresh_rounded,
+                                            tooltip: '刷新'.tr,
+                                            onTap: controller.refreshCurrentTab,
+                                          ),
+                                          const SizedBox(width: 2),
+                                          _CompactHeaderIcon(
+                                            icon: Icons.settings_outlined,
+                                            tooltip: '设置'.tr,
+                                            onTap: () =>
+                                                Get.toNamed('/settings'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       );
     });
   }
 }
 
-/// 回到顶部悬浮按钮
+class _HeaderActionButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _HeaderActionButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onTap,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(38, 38),
+          maximumSize: const Size(38, 38),
+          backgroundColor: theme.colorScheme.onSurface.withValues(
+            alpha: isDark ? 0.06 : 0.04,
+          ),
+        ),
+        icon: Icon(
+          icon,
+          size: 19,
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.72),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactHeaderIcon extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _CompactHeaderIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const Size(32, 32),
+        maximumSize: const Size(32, 32),
+        padding: EdgeInsets.zero,
+      ),
+      icon: Icon(icon, size: 18),
+    );
+  }
+}
+
+class _DiscoverTabBar extends StatelessWidget {
+  final DiscoverTab activeTab;
+  final ValueChanged<DiscoverTab> onSelect;
+  final bool compact;
+  final double height;
+
+  const _DiscoverTabBar({
+    required this.activeTab,
+    required this.onSelect,
+    required this.compact,
+    this.height = 46,
+  });
+
+  static List<(DiscoverTab, String, IconData)> get _tabs => [
+    (DiscoverTab.playlist, '发现歌单'.tr, Icons.queue_music_rounded),
+    (DiscoverTab.ranking, '音乐榜单'.tr, Icons.leaderboard_rounded),
+    (DiscoverTab.newAlbum, '新碟上架'.tr, Icons.album_rounded),
+    (DiscoverTab.newSong, '新歌速递'.tr, Icons.fiber_new_rounded),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
+    final activeIndex = _tabs.indexWhere((t) => t.$1 == activeTab).clamp(0, 3);
+
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.onSurface.withValues(
+          alpha: isDark ? 0.06 : 0.045,
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemWidth = constraints.maxWidth / _tabs.length;
+          // 使用扣除内边距/边框后的实际内层高度，保证圆角不被溢出裁切
+          final itemHeight = constraints.maxHeight;
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                left: activeIndex * itemWidth,
+                top: 0,
+                child: SizedBox(
+                  width: itemWidth,
+                  height: itemHeight,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF2B2E36)
+                            : theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: isDark ? 0.22 : 0.06,
+                            ),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  for (final (index, item) in _tabs.indexed)
+                    Expanded(
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          key: ValueKey<String>('discoverTab_${item.$1.name}'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => onSelect(item.$1),
+                          child: SizedBox(
+                            height: itemHeight,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (!compact) ...[
+                                  Icon(
+                                    item.$3,
+                                    size: 15,
+                                    color: index == activeIndex
+                                        ? primary
+                                        : theme.colorScheme.onSurface
+                                              .withValues(alpha: 0.52),
+                                  ),
+                                  const SizedBox(width: 5),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    item.$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: compact ? 12.5 : 13,
+                                      fontWeight: index == activeIndex
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: index == activeIndex
+                                          ? primary
+                                          : theme.colorScheme.onSurface
+                                                .withValues(alpha: 0.62),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 懒加载保活四个板块：切走再切回不会销毁页面、重置筛选或重新发起全量加载
+class _DiscoverTabViews extends StatefulWidget {
+  const _DiscoverTabViews();
+
+  @override
+  State<_DiscoverTabViews> createState() => _DiscoverTabViewsState();
+}
+
+class _DiscoverTabViewsState extends State<_DiscoverTabViews> {
+  static const _order = [
+    DiscoverTab.playlist,
+    DiscoverTab.ranking,
+    DiscoverTab.newAlbum,
+    DiscoverTab.newSong,
+  ];
+
+  final Set<DiscoverTab> _visited = <DiscoverTab>{};
+  final Map<DiscoverTab, Widget> _pages = const {
+    DiscoverTab.playlist: DiscoverPlaylistContent(),
+    DiscoverTab.ranking: RankingContent(),
+    DiscoverTab.newAlbum: DiscoverNewAlbumContent(),
+    DiscoverTab.newSong: DiscoverNewSongContent(),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _visited.add(Get.find<DiscoverController>().activeTab.value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final activeTab = Get.find<DiscoverController>().activeTab.value;
+      _visited.add(activeTab);
+      return IndexedStack(
+        index: _order.indexOf(activeTab),
+        children: [
+          for (final tab in _order)
+            if (_visited.contains(tab))
+              TickerMode(enabled: tab == activeTab, child: _pages[tab]!)
+            else
+              const SizedBox.shrink(),
+        ],
+      );
+    });
+  }
+}
+
 class _BackToTopButton extends StatelessWidget {
   const _BackToTopButton();
 
   @override
   Widget build(BuildContext context) {
     final controller = Get.find<DiscoverController>();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primary = Theme.of(context).colorScheme.primary;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return Obx(() {
       final visible = controller.scrollOffset.value > 400;
       return AnimatedOpacity(
         opacity: visible ? 1 : 0,
-        duration: const Duration(milliseconds: 250),
+        duration: const Duration(milliseconds: 200),
         child: IgnorePointer(
           ignoring: !visible,
           child: Material(
-            color: isDark ? const Color(0xFF2A2D35) : Colors.white,
-            borderRadius: BorderRadius.circular(24),
-            elevation: 4,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(24),
-              onTap: controller.backToTop,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.arrow_upward, size: 16, color: primary),
-                    const SizedBox(width: 6),
-                    Text(
-                      '回到顶部'.tr,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: isDark ? Colors.white70 : Colors.black54,
-                      ),
-                    ),
-                  ],
+            color: isDark ? const Color(0xFF2B2E36) : Colors.white,
+            shape: const CircleBorder(),
+            elevation: 3,
+            shadowColor: Colors.black.withValues(alpha: 0.18),
+            child: Tooltip(
+              message: '回到顶部'.tr,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: controller.backToTop,
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Icon(
+                    Icons.arrow_upward_rounded,
+                    size: 20,
+                    color: theme.colorScheme.primary,
+                  ),
                 ),
               ),
             ),

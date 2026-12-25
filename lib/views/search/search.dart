@@ -11,6 +11,7 @@ import 'package:ku_gou_music/models/search/search_author_info.dart';
 import 'package:ku_gou_music/models/search/search_complex_response.dart';
 import 'package:ku_gou_music/models/search/search_mv_info.dart';
 import 'package:ku_gou_music/models/search/search_song_info.dart';
+import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';
@@ -138,6 +139,8 @@ class _SearchPageState extends State<SearchPage> {
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: TitleBar(
         actions: const [],
+        showBackButton: true,
+        onBack: () => Get.back(),
         searchField: Obx(
           () => TitleSearchField(
             hintText: '搜索歌曲、歌手、歌单...'.tr,
@@ -490,7 +493,9 @@ class _SearchPageState extends State<SearchPage> {
             if (!loading && !isEmpty) ...bodySliversBuilder(context),
             if (!loading && !isEmpty) _paginationFooterSliver(type),
             SliverToBoxAdapter(
-              child: SizedBox(height: BottomControl.barHeight + 16),
+              child: SizedBox(
+                height: MediaQuery.paddingOf(context).bottom + 24,
+              ),
             ),
           ],
         ),
@@ -617,7 +622,9 @@ class _SearchPageState extends State<SearchPage> {
             if (mvGroup != null && mvGroup.mvList.isNotEmpty)
               SliverToBoxAdapter(child: _buildMvSection(mvGroup)),
             SliverToBoxAdapter(
-              child: SizedBox(height: BottomControl.barHeight + 24),
+              child: SizedBox(
+                height: MediaQuery.paddingOf(context).bottom + 32,
+              ),
             ),
           ],
         ],

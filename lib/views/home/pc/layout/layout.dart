@@ -9,16 +9,34 @@ import 'sidebar.dart';
 import '../router/router.dart';
 import '../router/config.dart';
 
-class HomePage extends GetView {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final router = Get.put(
-      LocalRouterController(initialRoute: initialRoute, routes: routes),
-    );
-    Get.put(MusicController());
+  State<HomePage> createState() => _HomePageState();
+}
 
+class _HomePageState extends State<HomePage> {
+  bool? _manualCollapsed;
+  bool _lastAutoCompact = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Get.isRegistered<LocalRouterController>()) {
+      Get.put(
+        LocalRouterController(initialRoute: initialRoute, routes: routes),
+      );
+    }
+    if (!Get.isRegistered<MusicController>()) {
+      Get.put(MusicController());
+    } else {
+      Get.find<MusicController>();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // 原生标题栏被隐藏时，由布局顶部渲染自定义窗口控制栏（仅 Windows 桌面）
     final nativeTitleBarOn =
         Get.find<SettingsController>().values['nativeTitleBar'] == 'on';
@@ -26,69 +44,55 @@ class HomePage extends GetView {
         !nativeTitleBarOn && defaultTargetPlatform == TargetPlatform.windows;
     final topInset = showWindowControls ? 32.0 : 0.0;
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          // 内容区延伸到底栏下方，为液态玻璃底栏提供模糊背景
-          Positioned.fill(
-            top: topInset,
-            child: Row(
-              children: [
-                // 设置页全屏展示：隐藏应用侧栏（保留固定内容宽度做平滑收起动画）
-                Obx(() {
-                  final showSidebar = router.currentRoute != '/settings';
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    width: showSidebar ? Sidebar.width : 0,
-                    child: ClipRect(
-                      child: OverflowBox(
-                        minWidth: Sidebar.width,
-                        maxWidth: Sidebar.width,
-                        alignment: Alignment.centerLeft,
-                        child: const SizedBox(
-                          width: Sidebar.width,
-                          child: Sidebar(),
-                        ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final autoCompact =
+            constraints.maxWidth < Sidebar.autoCollapseBreakpoint;
+        // 跨越断点时回到「自动模式」；同一断点内尊重用户手动折叠选择。
+        if (autoCompact != _lastAutoCompact) {
+          _lastAutoCompact = autoCompact;
+          _manualCollapsed = null;
+        }
+        final collapsed = _manualCollapsed ?? autoCompact;
+
+        return Scaffold(
+          body: Stack(
+            children: [
+              // 内容区延伸到底栏下方，为液态玻璃底栏提供模糊背景
+              Positioned.fill(
+                top: topInset,
+                child: Row(
+                  children: [
+                    ClipRect(
+                      child: Sidebar(
+                        collapsed: collapsed,
+                        onToggleCollapse: () {
+                          setState(() => _manualCollapsed = !collapsed);
+                        },
                       ),
                     ),
-                  );
-                }),
-                const Expanded(child: LocalRouter()),
-              ],
-            ),
-          ),
-          if (showWindowControls)
-            const Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: _WindowControlBar(),
-            ),
-          // 设置页全屏展示：底部播放栏滑出隐藏，返回后恢复
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Obx(() {
-              final isSettings = router.currentRoute == '/settings';
-              return IgnorePointer(
-                ignoring: isSettings,
-                child: AnimatedSlide(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  offset: isSettings ? const Offset(0, 1) : Offset.zero,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: isSettings ? 0 : 1,
-                    child: const BottomControl(),
-                  ),
+                    const Expanded(child: LocalRouter()),
+                  ],
                 ),
-              );
-            }),
+              ),
+              if (showWindowControls)
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _WindowControlBar(),
+                ),
+              // 搜索、设置等二级页面在根 Navigator 上覆盖整个壳层，返回后壳层原样保留
+              const Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: BottomControl(),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

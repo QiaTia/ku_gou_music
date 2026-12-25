@@ -62,15 +62,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _handleBack() {
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    if (rootNav.canPop()) {
+      rootNav.pop();
+      return;
+    }
     if (Get.isRegistered<LocalRouterController>()) {
       final router = Get.find<LocalRouterController>();
       if (router.canBack.value) {
         router.goBack();
-        return;
+      } else {
+        router.navigateTo('/home');
       }
     }
-    final nav = Navigator.of(context);
-    if (nav.canPop()) nav.pop();
   }
 
   // ==================== 顶栏 ====================

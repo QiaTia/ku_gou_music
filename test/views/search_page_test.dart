@@ -416,8 +416,15 @@ void main() {
     final router = Get.put(
       LocalRouterController(
         initialRoute: initialRoute,
+        routes: {'/home': (_) => const Scaffold(body: Text('home-page'))},
+      ),
+    );
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: theme,
+        home: const Scaffold(body: LocalRouter()),
         routes: {
-          '/home': (_) => const Scaffold(body: Text('home-page')),
           '/search': (context) {
             final args =
                 ModalRoute.of(context)?.settings.arguments
@@ -427,13 +434,6 @@ void main() {
             );
           },
         },
-      ),
-    );
-
-    await tester.pumpWidget(
-      GetMaterialApp(
-        theme: theme,
-        home: const Scaffold(body: LocalRouter()),
         getPages: [
           GetPage(
             name: '/player',
@@ -497,7 +497,8 @@ void main() {
 
     expect(find.text('搜索失败'), findsNothing);
     expect(find.text('林俊杰同名曲'), findsWidgets);
-    expect(router.currentRoute, '/search');
+    expect(Get.currentRoute, '/search');
+    expect(router.currentRoute, '/home');
     expect(adapter.requestedKeywords['song'], contains('林俊杰'));
     expect(tester.takeException(), isNull);
     await _flushCacheTimers(tester);
@@ -563,7 +564,8 @@ void main() {
     router.navigateTo('/search', {'initialKeyword': '周'});
     await tester.pumpAndSettle();
 
-    expect(router.openRouteList.length, 2);
+    // 搜索页在根 Navigator 上，一级壳路由记录不增长
+    expect(router.openRouteList.length, 1);
 
     // 真实歌手（IsReal=1）排在非歌手账号之前
     final jayPositions = find
@@ -591,7 +593,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fakeAudio.played.map((s) => s.name), contains('晴天'));
-    expect(router.currentRoute, '/search');
+    expect(Get.currentRoute, '/search');
+    expect(router.currentRoute, '/home');
     final afterStyle = tester.widget<Text>(songFinder).style;
     expect(afterStyle?.color, scheme.primary);
 
@@ -602,8 +605,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(adapter.requestedKeywords['song']!.last, '林俊杰');
-    expect(router.openRouteList.length, 2);
-    expect(router.currentRoute, '/search');
+    // 搜索页在根 Navigator 上，一级壳路由记录不增长，页内搜索也不叠新页面
+    expect(router.openRouteList.length, 1);
+    expect(Get.currentRoute, '/search');
+    expect(find.byType(SearchPage), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchPage), findsNothing);
+    expect(find.text('home-page'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _flushCacheTimers(tester);
   });
@@ -638,6 +648,31 @@ void main() {
     await tester.tapAt(const Offset(8, 120));
     await tester.pumpAndSettle();
     expect(find.text('下一首播放'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _flushCacheTimers(tester);
+  });
+
+  testWidgets('搜索页是独立根路由且系统返回键直接 pop 回首页，不触发退出确认', (tester) async {
+    await pumpSearchApp(tester);
+
+    Get.toNamed('/search', arguments: {'initialKeyword': '周'});
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(Get.currentRoute, '/search');
+    final route = ModalRoute.of(tester.element(find.byType(SearchPage)));
+    expect(route, isA<MaterialPageRoute<dynamic>>());
+    expect(route?.settings.name, '/search');
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+
+    // 模拟 Android 系统返回键
+    final handled = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(handled, isTrue);
+    expect(find.byType(SearchPage), findsNothing);
+    expect(find.text('home-page'), findsOneWidget);
+    expect(Get.isSnackbarOpen, isFalse);
     expect(tester.takeException(), isNull);
     await _flushCacheTimers(tester);
   });

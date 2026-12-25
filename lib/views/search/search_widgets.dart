@@ -1309,7 +1309,7 @@ class _AlbumSongsPanelState extends State<_AlbumSongsPanel> {
               FilledButton.tonalIcon(
                 onPressed: _songs.isEmpty
                     ? null
-                    : () => _playAllSongs(context, List.of(_songs)),
+                    : () => _playAlbumAll(context, List.of(_songs)),
                 icon: const Icon(Icons.play_arrow_rounded, size: 20),
                 label: Text('播放全部'.tr),
               ),
@@ -1328,6 +1328,27 @@ class _AlbumSongsPanelState extends State<_AlbumSongsPanel> {
         Expanded(child: _buildBody()),
       ],
     );
+  }
+
+  void _playAlbumAll(BuildContext context, List<SearchSongInfo> songs) {
+    final album = widget.album;
+    if (album.albumId > 0) {
+      unawaited(
+        PlayHistoryService().addAlbum(
+          AlbumPlayHistory(
+            id: album.albumId.toString(),
+            name: album.displayAlbumName,
+            cover: album.img.isEmpty ? '' : getImageUri(album.img),
+            playTime: DateTime.now().millisecondsSinceEpoch,
+            singerName: album.displayArtistName,
+            publishTime: album.publishTime,
+            songCount: album.songCount > 0 ? album.songCount : songs.length,
+            intro: album.intro,
+          ),
+        ),
+      );
+    }
+    _playAllSongs(context, songs);
   }
 
   Widget _buildBody() {

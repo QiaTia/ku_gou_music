@@ -1,14 +1,15 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:ku_gou_music/models/search/search_album_info.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/ranking_layout.dart';
 import 'package:ku_gou_music/views/home/pc/recently/recently.controller.dart';
+import 'package:ku_gou_music/views/home/pc/router/router.dart';
+import 'package:ku_gou_music/views/search/search.dart'
+    show showSearchAlbumDialog;
 
-/// 最近播放页面
-
-/// 最近播放页面
+/// 最近播放页面：统一头部 + 分段胶囊 Tab + 单列表/网格 + 编辑态底部操作条
 class RecentlyPage extends StatefulWidget {
   const RecentlyPage({super.key});
 
@@ -16,668 +17,881 @@ class RecentlyPage extends StatefulWidget {
   State<RecentlyPage> createState() => _RecentlyPageState();
 }
 
-class _RecentlyPageState extends State<RecentlyPage>
-    with SingleTickerProviderStateMixin {
+class _RecentlyPageState extends State<RecentlyPage> {
   late final RecentlyController _controller;
+  late final bool _ownsController;
+  Worker? _routeWorker;
 
   @override
   void initState() {
     super.initState();
-    _controller = Get.put(RecentlyController());
+    _ownsController = !Get.isRegistered<RecentlyController>();
+    _controller = _ownsController
+        ? Get.put(RecentlyController())
+        : Get.find<RecentlyController>();
+    if (!_ownsController) _controller.loadHistory();
+
+    // 壳层切回「最近播放」Tab 时自动同步刚产生的播放记录
+    if (Get.isRegistered<LocalRouterController>()) {
+      final router = Get.find<LocalRouterController>();
+      _routeWorker = ever<String>(router.currentRouteRx, (route) {
+        if (route == '/recently') _controller.loadHistory();
+      });
+    }
   }
 
   @override
   void dispose() {
-    Get.delete<RecentlyController>();
+    _routeWorker?.dispose();
+    if (_ownsController && Get.isRegistered<RecentlyController>()) {
+      Get.delete<RecentlyController>();
+    }
     super.dispose();
+  }
+
+  double _sidePadding(BuildContext context) =>
+      DiscoverLayout.isCompact(context) ? 14 : 24;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _RecentlyHeader(controller: _controller),
+            Expanded(
+              child: Obx(() {
+                final tab = _controller.currentTab.value;
+                final bottomEditSpace = _controller.isEditing.value
+                    ? (DiscoverLayout.isCompact(context) ? 16.0 : 8.0)
+                    : 0.0;
+                final side = _sidePadding(context);
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(side, 12, side, bottomEditSpace),
+                  child: switch (tab) {
+                    0 => _SongHistoryView(controller: _controller),
+                    1 => _PlaylistHistoryView(controller: _controller),
+                    _ => _AlbumHistoryView(controller: _controller),
+                  },
+                );
+              }),
+            ),
+            _BottomEditBar(controller: _controller),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RecentlyHeader extends StatelessWidget {
+  final RecentlyController controller;
+
+  const _RecentlyHeader({required this.controller});
+
+  Future<void> _confirmClear(BuildContext context) async {
+    if (controller.countForTab(controller.currentTab.value) == 0) return;
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: Text('清空记录'.tr),
+        content: Text('确定要清空当前列表的全部播放记录吗？此操作不可恢复。'.tr),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(result: false),
+            child: Text('取消'.tr),
+          ),
+          TextButton(
+            onPressed: () => Get.back(result: true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text('清空'.tr),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await controller.clearCurrentTab();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: TitleBar(
-        title: '最近播放'.tr,
-        actions: _buildActions(),
-      ),
-      body: Column(
-        children: [
-          // Tab栏
-          _buildTabBar(),
-          // 内容区域
-          Expanded(
-            child: Obx(() {
-              switch (_controller.currentTab.value) {
-                case 0:
-                  return _buildSongList();
-                case 1:
-                  return _buildPlaylistList();
-                case 2:
-                  return _buildAlbumList();
-                default:
-                  return const SizedBox.shrink();
-              }
-            }),
+    final theme = Theme.of(context);
+    final isCompact = DiscoverLayout.isCompact(context);
+    final sidePadding = isCompact ? 14.0 : 24.0;
+    final onSurface = theme.colorScheme.onSurface;
+
+    return Obx(() {
+      // 同步读取响应式变量，保证外层 Obx 完成订阅
+      final activeTab = controller.currentTab.value;
+      final editing = controller.isEditing.value;
+      controller.selectedIds.length;
+      final count = controller.countForTab(activeTab);
+
+      final tabs = <(String, IconData)>[
+        ('歌曲'.tr, Icons.music_note_rounded),
+        ('歌单'.tr, Icons.queue_music_rounded),
+        ('专辑'.tr, Icons.album_rounded),
+      ];
+
+      return Container(
+        decoration: BoxDecoration(
+          color: theme.scaffoldBackgroundColor,
+          border: Border(
+            bottom: BorderSide(color: onSurface.withValues(alpha: 0.06)),
           ),
-          // 底部编辑栏
-          _buildBottomEditBar(),
-        ],
+        ),
+        padding: EdgeInsets.fromLTRB(
+          sidePadding,
+          isCompact ? 12 : 16,
+          sidePadding,
+          12,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 56,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final showSearchField =
+                      !editing && constraints.maxWidth >= 840;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '最近播放'.tr,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                height: 1.2,
+                                fontSize: isCompact ? 23 : 25,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
+                                color: onSurface.withValues(alpha: 0.92),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              editing
+                                  ? '@count 项已选'.trParams({
+                                      'count':
+                                          '${controller.selectedIds.length}',
+                                    })
+                                  : '留住每一次循环，随时回到喜欢的旋律'.tr,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.2,
+                                color: onSurface.withValues(alpha: 0.52),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (editing) ...[
+                        TextButton(
+                          onPressed: count == 0
+                              ? null
+                              : () {
+                                  if (controller.isAllSelected) {
+                                    controller.deselectAll();
+                                  } else {
+                                    controller.selectAll();
+                                  }
+                                },
+                          child: Text(
+                            controller.isAllSelected ? '取消全选'.tr : '全选'.tr,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: controller.exitEditMode,
+                          child: Text('完成'.tr),
+                        ),
+                      ] else ...[
+                        if (showSearchField) ...[
+                          TitleSearchField(
+                            hintText: '搜索歌曲'.tr,
+                            width: constraints.maxWidth < 1000 ? 180 : 230,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        DiscoverHeaderActionButton(
+                          icon: Icons.refresh_rounded,
+                          tooltip: '刷新'.tr,
+                          onTap: controller.loadHistory,
+                        ),
+                        if (count > 0)
+                          DiscoverHeaderActionButton(
+                            buttonKey: const ValueKey(
+                              'recentlyClearCurrentButton',
+                            ),
+                            icon: Icons.delete_sweep_outlined,
+                            tooltip: '清空记录'.tr,
+                            onTap: () => _confirmClear(context),
+                          ),
+                        DiscoverHeaderActionButton(
+                          icon: Icons.edit_outlined,
+                          tooltip: '编辑'.tr,
+                          onTap: controller.enterEditMode,
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
+            SizedBox(height: isCompact ? 8 : 10),
+            DiscoverSegmentedTabs(
+              tabs: tabs,
+              activeIndex: activeTab,
+              onSelect: controller.switchTab,
+              height: isCompact ? 42 : 46,
+              itemKeyPrefix: 'recentlyTab_',
+            ),
+          ],
+        ),
+      );
+    });
+  }
+}
+
+/// 歌曲 Tab：日期分组面板 + 单一纵向 CustomScrollView
+class _SongHistoryView extends StatelessWidget {
+  final RecentlyController controller;
+
+  const _SongHistoryView({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final songs = controller.songHistory.toList();
+      controller.selectedIds.length;
+
+      if (songs.isEmpty) {
+        return _buildScrollableState(
+          context,
+          child: DiscoverStateView(
+            icon: Icons.music_note_outlined,
+            title: '暂无最近播放的歌曲'.tr,
+            message: '去首页或发现页听几首歌，这里会留下你的足迹'.tr,
+          ),
+        );
+      }
+
+      final groups = groupSongHistoryByDay(songs);
+      return RefreshIndicator(
+        onRefresh: () async => controller.loadHistory(),
+        child: CustomScrollView(
+          key: const PageStorageKey<String>('recently_songs_scroll'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    Text(
+                      '@count首'.trParams({'count': '${songs.length}'}),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.58),
+                      ),
+                    ),
+                    const Spacer(),
+                    _PlayAllButton(onTap: () => controller.playAllSongs()),
+                  ],
+                ),
+              ),
+            ),
+            for (final group in groups)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: _SongGroupPanel(group: group, controller: controller),
+                ),
+              ),
+            SliverToBoxAdapter(
+              child: SizedBox(height: DiscoverLayout.bottomInset(context)),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+}
+
+Widget _buildScrollableState(BuildContext context, {required Widget child}) {
+  return CustomScrollView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    slivers: [
+      SliverToBoxAdapter(child: SizedBox(height: 300, child: child)),
+      SliverToBoxAdapter(
+        child: SizedBox(height: DiscoverLayout.bottomInset(context)),
       ),
+    ],
+  );
+}
+
+class _PlayAllButton extends StatelessWidget {
+  final VoidCallback? onTap;
+
+  const _PlayAllButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.tonalIcon(
+      onPressed: onTap,
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 34),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+      label: Text('播放全部'.tr, style: const TextStyle(fontSize: 12.5)),
     );
   }
+}
 
-  /// 构建TitleBar右侧操作按钮
-  List<Widget> _buildActions() {
-    return [
-      Obx(() {
-        if (_controller.isEditing.value) {
-          return Row(
-            children: [
-              TextButton(
-                onPressed: () {
-                  if (_controller.isAllSelected) {
-                    _controller.deselectAll();
-                  } else {
-                    _controller.selectAll();
-                  }
-                },
-                child: Obx(() => Text(
-                  _controller.isAllSelected ? '取消全选'.tr : '全选'.tr,
-                )),
-              ),
-              TextButton(
-                onPressed: _controller.exitEditMode,
-                child:  Text('完成'.tr),
-              ),
-            ],
-          );
-        }
-        return IconButton(
-          onPressed: _controller.enterEditMode,
-          icon: const Icon(Icons.edit_outlined),
-          tooltip: '编辑'.tr,
-        );
-      }),
-    ];
-  }
+class _SongGroupPanel extends StatelessWidget {
+  final SongHistoryDayGroup group;
+  final RecentlyController controller;
 
-  /// 构建Tab栏
-  Widget _buildTabBar() {
-    final tabs = _controller.tabTitles;
-    final isCompact = DiscoverLayout.isCompact(context);
+  const _SongGroupPanel({required this.group, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
 
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: isCompact ? 12 : 20,
-        vertical: 8,
+      decoration: BoxDecoration(
+        color: DiscoverLayout.panelColor(context),
+        borderRadius: BorderRadius.circular(DiscoverLayout.panelRadius),
+        border: Border.fromBorderSide(DiscoverLayout.panelBorder(context)),
       ),
-      child: Row(
-        children: List.generate(tabs.length, (index) {
-          return Obx(() {
-            final isSelected = _controller.currentTab.value == index;
-            return GestureDetector(
-              onTap: () => _controller.switchTab(index),
-              child: Container(
-                margin: EdgeInsets.only(right: isCompact ? 8 : 16),
-                padding: EdgeInsets.symmetric(
-                  horizontal: isCompact ? 12 : 16,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  tabs[index],
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+            child: Row(
+              children: [
+                Text(
+                  group.label,
                   style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                    color: isSelected
-                        ? Theme.of(context).colorScheme.primary
-                        : Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.6),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: onSurface.withValues(alpha: 0.8),
                   ),
                 ),
-              ),
-            );
-          });
-        }),
-      ),
-    );
-  }
-
-  /// 列表底部内边距：移动端需要避开悬浮 TabBar（extendBody: true）
-  EdgeInsets _listPadding() {
-    return EdgeInsets.fromLTRB(20, 8, 20, DiscoverLayout.bottomInset(context));
-  }
-
-  /// 构建歌曲列表
-  Widget _buildSongList() {
-    return Obx(() {
-      final songs = _controller.songHistory;
-      if (songs.isEmpty) {
-        return _buildEmptyState('暂无最近播放的歌曲'.tr);
-      }
-      return ListView.builder(
-        padding: _listPadding(),
-        itemCount: songs.length,
-        itemBuilder: (context, index) {
-          final song = songs[index];
-          return _SongListItem(
-            song: song,
-            isEditing: _controller.isEditing,
-            isSelected: _controller.selectedIds.contains(song.id),
-            onTap: () => _controller.playSong(song),
-            onToggleSelect: () => _controller.toggleSelect(song.id),
-          );
-        },
-      );
-    });
-  }
-
-  /// 构建歌单列表
-  Widget _buildPlaylistList() {
-    return Obx(() {
-      final playlists = _controller.playlistHistory;
-      if (playlists.isEmpty) {
-        return _buildEmptyState('暂无最近播放的歌单'.tr);
-      }
-      return ListView.builder(
-        padding: _listPadding(),
-        itemCount: playlists.length,
-        itemBuilder: (context, index) {
-          final playlist = playlists[index];
-          return _PlaylistListItem(
-            playlist: playlist,
-            isEditing: _controller.isEditing,
-            isSelected: _controller.selectedIds.contains(playlist.id),
-            onTap: () => _controller.playPlaylist(playlist),
-            onToggleSelect: () => _controller.toggleSelect(playlist.id),
-          );
-        },
-      );
-    });
-  }
-
-  /// 构建专辑列表
-  Widget _buildAlbumList() {
-    return Obx(() {
-      final albums = _controller.albumHistory;
-      if (albums.isEmpty) {
-        return _buildEmptyState('暂无最近播放的专辑'.tr);
-      }
-      return ListView.builder(
-        padding: _listPadding(),
-        itemCount: albums.length,
-        itemBuilder: (context, index) {
-          final album = albums[index];
-          return _AlbumListItem(
-            album: album,
-            isEditing: _controller.isEditing,
-            isSelected: _controller.selectedIds.contains(album.id),
-            onTap: () => _controller.playAlbum(album),
-            onToggleSelect: () => _controller.toggleSelect(album.id),
-          );
-        },
-      );
-    });
-  }
-
-  /// 构建空状态
-  Widget _buildEmptyState(String message) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.music_note_outlined,
-            size: 64,
-            color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.3),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            message,
-            style: TextStyle(
-              fontSize: 14,
-              color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.5),
+                const SizedBox(width: 8),
+                Text(
+                  '@count首'.trParams({'count': '${group.items.length}'}),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: onSurface.withValues(alpha: 0.45),
+                  ),
+                ),
+              ],
             ),
           ),
+          for (var i = 0; i < group.items.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                indent: 68,
+                color: onSurface.withValues(alpha: 0.05),
+              ),
+            _SongHistoryRow(song: group.items[i], controller: controller),
+          ],
+          const SizedBox(height: 4),
         ],
       ),
     );
   }
+}
 
-  /// 构建底部编辑栏
-  Widget _buildBottomEditBar() {
+class _SongHistoryRow extends StatelessWidget {
+  final SongPlayHistory song;
+  final RecentlyController controller;
+
+  const _SongHistoryRow({required this.song, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final onSurface = theme.colorScheme.onSurface;
+    final durationText = formatHistoryDuration(song.timelen);
+    final relativeTime = formatHistoryRelativeTime(song.playTime);
+
     return Obx(() {
-      if (!_controller.isEditing.value) return const SizedBox.shrink();
-      // 移动端外壳是 extendBody: true，底部编辑栏会被悬浮 TabBar 遮挡，
-      // 这里补上避开悬浮 TabBar 的下内边距。
-      final bottomAvoid = DiscoverLayout.isCompact(context)
-          ? DiscoverLayout.mobileTabBarHeight
-          : 0.0;
-      return Container(
-        padding: EdgeInsets.fromLTRB(20, 12, 20, 12 + bottomAvoid),
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardColor,
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
-            ),
-          ),
-        ),
-        child: SafeArea(
-          child: Row(
-            children: [
-              // 删除按钮
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    _showDeleteConfirmDialog();
-                  },
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  label:  Text('删除'.tr),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.red.withValues(alpha: 0.1),
-                    foregroundColor: Colors.red,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+      final editing = controller.isEditing.value;
+      final selected = controller.selectedIds.contains(song.key);
+
+      return Material(
+        color: selected ? primary.withValues(alpha: 0.08) : Colors.transparent,
+        child: InkWell(
+          onTap: editing
+              ? () => controller.toggleSelect(song.key)
+              : () => controller.playSong(song),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                if (editing) ...[
+                  Checkbox(
+                    value: selected,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (_) => controller.toggleSelect(song.key),
                   ),
+                  const SizedBox(width: 8),
+                ],
+                SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: DiscoverCoverImage(imageUrl: song.cover, radius: 8),
                 ),
-              ),
-              const SizedBox(width: 12),
-              // 加入下一首播放按钮（仅在歌曲Tab显示）
-              if (_controller.currentTab.value == 0)
+                const SizedBox(width: 12),
                 Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      _controller.addSelectedToNextPlay();
-                    },
-                    icon: const Icon(Icons.queue_music, size: 18),
-                    label:  Text('下一首播放'.tr),
-                    style: ElevatedButton.styleFrom(
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        song.name,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: onSurface.withValues(alpha: 0.9),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        song.author,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: onSurface.withValues(alpha: 0.55),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
-            ],
+                if (!editing) ...[
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (durationText.isNotEmpty)
+                        Text(
+                          durationText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: onSurface.withValues(alpha: 0.55),
+                          ),
+                        ),
+                      if (relativeTime.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          relativeTime,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: onSurface.withValues(alpha: 0.4),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       );
     });
   }
+}
 
-  /// 显示删除确认对话框
-  void _showDeleteConfirmDialog() {
-    final count = _controller.selectedIds.length;
+/// 歌单 Tab：发现页同款媒体卡片网格
+class _PlaylistHistoryView extends StatelessWidget {
+  final RecentlyController controller;
+
+  const _PlaylistHistoryView({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = DiscoverLayout.bottomInset(context);
+
+    return Obx(() {
+      final playlists = controller.playlistHistory.toList();
+      controller.selectedIds.length;
+
+      if (playlists.isEmpty) {
+        return _buildScrollableState(
+          context,
+          child: DiscoverStateView(
+            icon: Icons.queue_music_outlined,
+            title: '暂无最近播放的歌单'.tr,
+            message: '播放过的歌单会出现在这里，方便随时继续听'.tr,
+          ),
+        );
+      }
+
+      return RefreshIndicator(
+        onRefresh: () async => controller.loadHistory(),
+        child: CustomScrollView(
+          key: const PageStorageKey<String>('recently_playlists_scroll'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: _GridSummaryBar(
+                label: '@count 个歌单'.trParams({'count': '${playlists.length}'}),
+              ),
+            ),
+            SliverGrid(
+              gridDelegate: DiscoverLayout.gridDelegate(context),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final item = playlists[index];
+                final heroTag =
+                    'recently_playlist_${item.id}_${item.key.hashCode}_$index';
+                final nickname = item.nickname ?? '';
+                final subtitle = nickname.isNotEmpty
+                    ? 'by $nickname'
+                    : (item.songCount != null && item.songCount! > 0
+                          ? '@count首'.trParams({'count': '${item.songCount}'})
+                          : formatHistoryRelativeTime(item.playTime));
+                return _SelectableCardWrapper(
+                  itemKey: item.key,
+                  controller: controller,
+                  child: DiscoverMediaCard(
+                    imageUrl: item.cover,
+                    title: item.name,
+                    subtitle: subtitle,
+                    badgeText: item.songCount != null && item.songCount! > 0
+                        ? '${item.songCount}'
+                        : null,
+                    badgeIcon: Icons.music_note_rounded,
+                    icon: Icons.queue_music_rounded,
+                    heroTag: heroTag,
+                    onTap: () {
+                      if (controller.isEditing.value) {
+                        controller.toggleSelect(item.key);
+                      } else {
+                        controller.openPlaylist(item, heroTag: heroTag);
+                      }
+                    },
+                  ),
+                );
+              }, childCount: playlists.length),
+            ),
+            SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
+          ],
+        ),
+      );
+    });
+  }
+}
+
+/// 专辑 Tab：打开专辑曲目弹窗（与发现页新碟一致），支持批量删除
+class _AlbumHistoryView extends StatelessWidget {
+  final RecentlyController controller;
+
+  const _AlbumHistoryView({required this.controller});
+
+  void _openAlbum(BuildContext context, AlbumPlayHistory album) {
+    final albumId = int.tryParse(album.id) ?? 0;
+    if (albumId <= 0) {
+      // 无有效数字专辑 ID 时退回搜索页查找同名专辑，避免打开空弹窗
+      Get.toNamed('/search', arguments: {'initialKeyword': album.name});
+      return;
+    }
+    showSearchAlbumDialog(
+      context,
+      SearchAlbumInfo(
+        albumId: albumId,
+        albumName: album.name,
+        singer: album.singerName ?? '',
+        img: album.cover,
+        songCount: album.songCount ?? 0,
+        publishTime: album.publishTime ?? '',
+        intro: album.intro ?? '',
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = DiscoverLayout.bottomInset(context);
+
+    return Obx(() {
+      final albums = controller.albumHistory.toList();
+      controller.selectedIds.length;
+
+      if (albums.isEmpty) {
+        return _buildScrollableState(
+          context,
+          child: DiscoverStateView(
+            icon: Icons.album_outlined,
+            title: '暂无最近播放的专辑'.tr,
+            message: '播放专辑后，整张专辑会记录在这里'.tr,
+          ),
+        );
+      }
+
+      return RefreshIndicator(
+        onRefresh: () async => controller.loadHistory(),
+        child: CustomScrollView(
+          key: const PageStorageKey<String>('recently_albums_scroll'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: _GridSummaryBar(
+                label: '@count 张专辑'.trParams({'count': '${albums.length}'}),
+              ),
+            ),
+            SliverGrid(
+              gridDelegate: DiscoverLayout.gridDelegate(context),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final item = albums[index];
+                return _SelectableCardWrapper(
+                  itemKey: item.key,
+                  controller: controller,
+                  child: DiscoverMediaCard(
+                    imageUrl: item.cover,
+                    title: item.name,
+                    subtitle: (item.singerName?.isNotEmpty ?? false)
+                        ? item.singerName!
+                        : '未知歌手'.tr,
+                    icon: Icons.album_rounded,
+                    badgeIcon: null,
+                    onTap: () {
+                      if (controller.isEditing.value) {
+                        controller.toggleSelect(item.key);
+                      } else {
+                        _openAlbum(context, item);
+                      }
+                    },
+                  ),
+                );
+              }, childCount: albums.length),
+            ),
+            SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
+          ],
+        ),
+      );
+    });
+  }
+}
+
+class _GridSummaryBar extends StatelessWidget {
+  final String label;
+
+  const _GridSummaryBar({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: Theme.of(
+            context,
+          ).colorScheme.onSurface.withValues(alpha: 0.58),
+        ),
+      ),
+    );
+  }
+}
+
+/// 编辑模式下为媒体卡片补充左上角选中标识与选中态底色
+class _SelectableCardWrapper extends StatelessWidget {
+  final String itemKey;
+  final RecentlyController controller;
+  final Widget child;
+
+  const _SelectableCardWrapper({
+    required this.itemKey,
+    required this.controller,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final editing = controller.isEditing.value;
+      final selected = controller.selectedIds.contains(itemKey);
+      if (!editing) return child;
+
+      return Container(
+        decoration: BoxDecoration(
+          color: selected
+              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.08)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(DiscoverLayout.cardRadius + 2),
+        ),
+        child: Stack(
+          children: [
+            child,
+            Positioned(
+              left: 6,
+              top: 6,
+              child: IgnorePointer(
+                child: Icon(
+                  selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                  size: 22,
+                  color: selected
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.white.withValues(alpha: 0.92),
+                  shadows: const [Shadow(color: Colors.black38, blurRadius: 4)],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+}
+
+/// 编辑模式底部操作条：位于布局流内不遮挡列表，避开移动端悬浮底栏
+class _BottomEditBar extends StatelessWidget {
+  final RecentlyController controller;
+
+  const _BottomEditBar({required this.controller});
+
+  Future<void> _confirmDelete(BuildContext context) async {
+    final count = controller.selectedIds.length;
     if (count == 0) {
       Get.snackbar('提示'.tr, '请先选择要删除的项目'.tr);
       return;
     }
 
-    showDialog(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title:  Text('确认删除'.tr),
-        content: Text('确定要删除选中的 $count 个项目吗？'.tr),
+      builder: (dialogContext) => AlertDialog(
+        title: Text('确认删除'.tr),
+        content: Text('确定要删除选中的 @count 个项目吗？'.trParams({'count': '$count'})),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child:  Text('取消'.tr),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text('取消'.tr),
           ),
           TextButton(
-            onPressed: () {
-              _controller.deleteSelected();
-              Navigator.of(context).pop();
-            },
-            child:  Text('删除'.tr, style: TextStyle(color: Colors.red)),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text('删除'.tr),
           ),
         ],
       ),
     );
+    if (confirmed == true) await controller.deleteSelected();
   }
-}
-
-// ==================== 列表项组件 ====================
-
-/// 歌曲列表项
-class _SongListItem extends StatelessWidget {
-  final SongPlayHistory song;
-  final RxBool isEditing;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onToggleSelect;
-
-  const _SongListItem({
-    required this.song,
-    required this.isEditing,
-    required this.isSelected,
-    required this.onTap,
-    required this.onToggleSelect,
-  });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: isEditing.value ? onToggleSelect : onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            // 选择框（编辑模式显示）
-            Obx(() {
-              if (!isEditing.value) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Checkbox(
-                  value: isSelected,
-                  onChanged: (_) => onToggleSelect(),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    final theme = Theme.of(context);
+    final isCompact = DiscoverLayout.isCompact(context);
+
+    return Obx(() {
+      if (!controller.isEditing.value) return const SizedBox.shrink();
+      controller.selectedIds.length;
+      final hasSelection = controller.selectedIds.isNotEmpty;
+
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          isCompact ? 12 : 24,
+          0,
+          isCompact ? 12 : 24,
+          isCompact ? DiscoverLayout.mobileTabBarHeight + 8 : 12,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Material(
+            color: DiscoverLayout.panelColor(context),
+            elevation: 4,
+            shadowColor: Colors.black.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(DiscoverLayout.panelRadius),
+            clipBehavior: Clip.antiAlias,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(DiscoverLayout.panelRadius),
+                border: Border.fromBorderSide(
+                  DiscoverLayout.panelBorder(context),
                 ),
-              );
-            }),
-            // 封面图
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: song.cover.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: song.cover,
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                      placeholder: (context, url) => Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.grey[300],
-                      ),
-                      errorWidget: (context, url, error) => Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.grey[300],
-                        child: const Icon(Icons.music_note, color: Colors.grey),
-                      ),
-                    )
-                  : Container(
-                      width: 48,
-                      height: 48,
-                      color: Colors.grey[300],
-                      child: const Icon(Icons.music_note, color: Colors.grey),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            // 歌曲信息
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
                 children: [
-                  Text(
-                    song.name,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
+                  Flexible(
+                    child: Text(
+                      '@count 项已选'.trParams({
+                        'count': '${controller.selectedIds.length}',
+                      }),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.75,
+                        ),
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    song.author,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.6),
+                  const Spacer(),
+                  if (controller.currentTab.value == 0)
+                    IconButton(
+                      tooltip: '下一首播放'.tr,
+                      onPressed: hasSelection
+                          ? controller.addSelectedToNextPlay
+                          : null,
+                      icon: const Icon(Icons.queue_play_next_rounded, size: 21),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  const SizedBox(width: 4),
+                  FilledButton.tonalIcon(
+                    onPressed: hasSelection
+                        ? () => _confirmDelete(context)
+                        : null,
+                    style: FilledButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.delete_outline, size: 17),
+                    label: Text(
+                      '删除'.tr,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
                   ),
                 ],
               ),
             ),
-            // 播放时间
-            Text(
-              _formatTime(song.playTime),
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.4),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
-
-  String _formatTime(int timestamp) {
-    if (timestamp == 0) return '';
-    final date = DateTime.fromMillisecondsSinceEpoch(timestamp);
-    final now = DateTime.now();
-    final diff = now.difference(date);
-
-    if (diff.inMinutes < 1) return '刚刚'.tr;
-    if (diff.inHours < 1) return '${diff.inMinutes}分钟前'.tr;
-    if (diff.inDays < 1) return '${diff.inHours}小时前'.tr;
-    if (diff.inDays < 7) return '${diff.inDays}天前'.tr;
-    if (date.year == now.year) {
-      return '${_twoDigits(date.month)}-${_twoDigits(date.day)}';
-    }
-    return '${date.year}-${_twoDigits(date.month)}-${_twoDigits(date.day)}';
-  }
-
-  String _twoDigits(int n) => n.toString().padLeft(2, '0');
-}
-
-/// 歌单列表项
-class _PlaylistListItem extends StatelessWidget {
-  final PlaylistPlayHistory playlist;
-  final RxBool isEditing;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onToggleSelect;
-
-  const _PlaylistListItem({
-    required this.playlist,
-    required this.isEditing,
-    required this.isSelected,
-    required this.onTap,
-    required this.onToggleSelect,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: isEditing.value ? onToggleSelect : onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            // 选择框
-            Obx(() {
-              if (!isEditing.value) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Checkbox(
-                  value: isSelected,
-                  onChanged: (_) => onToggleSelect(),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              );
-            }),
-            // 封面图
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: playlist.cover.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: playlist.cover,
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                      placeholder: (context, url) => Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.grey[300],
-                      ),
-                      errorWidget: (context, url, error) => Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.grey[300],
-                        child: const Icon(Icons.playlist_play, color: Colors.grey),
-                      ),
-                    )
-                  : Container(
-                      width: 48,
-                      height: 48,
-                      color: Colors.grey[300],
-                      child: const Icon(Icons.playlist_play, color: Colors.grey),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            // 歌单信息
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    playlist.name,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    playlist.nickname != null ? 'by ${playlist.nickname}' : '歌单'.tr,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.6),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            // 歌曲数量
-            if (playlist.songCount != null)
-              Text(
-                '${playlist.songCount}首'.tr,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.4),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 专辑列表项
-class _AlbumListItem extends StatelessWidget {
-  final AlbumPlayHistory album;
-  final RxBool isEditing;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onToggleSelect;
-
-  const _AlbumListItem({
-    required this.album,
-    required this.isEditing,
-    required this.isSelected,
-    required this.onTap,
-    required this.onToggleSelect,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: isEditing.value ? onToggleSelect : onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            // 选择框
-            Obx(() {
-              if (!isEditing.value) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Checkbox(
-                  value: isSelected,
-                  onChanged: (_) => onToggleSelect(),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              );
-            }),
-            // 封面图
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: album.cover.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: album.cover,
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                      placeholder: (context, url) => Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.grey[300],
-                      ),
-                      errorWidget: (context, url, error) => Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.grey[300],
-                        child: const Icon(Icons.album, color: Colors.grey),
-                      ),
-                    )
-                  : Container(
-                      width: 48,
-                      height: 48,
-                      color: Colors.grey[300],
-                      child: const Icon(Icons.album, color: Colors.grey),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            // 专辑信息
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    album.name,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    album.singerName ?? '未知歌手'.tr,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.6),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            // 歌曲数量
-            if (album.songCount != null)
-              Text(
-                '${album.songCount}首'.tr,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).textTheme.bodySmall?.color?.withValues(alpha: 0.4),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
+      );
+    });
   }
 }

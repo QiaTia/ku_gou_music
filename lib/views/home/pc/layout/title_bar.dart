@@ -77,8 +77,6 @@ class _TitleSearchFieldState extends State<TitleSearchField> {
 
   @override
   Widget build(BuildContext context) {
-    LocalRouterController controller = Get.find();
-
     return Center(
       child: SizedBox(
         width: widget.width,
@@ -95,7 +93,7 @@ class _TitleSearchFieldState extends State<TitleSearchField> {
             if (custom != null) {
               custom(keyword);
             } else {
-              controller.navigateTo('/search', {'initialKeyword': keyword});
+              Get.toNamed('/search', arguments: {'initialKeyword': keyword});
             }
           },
 
@@ -135,6 +133,8 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
   final double height;
   final String? title;
   final Widget? searchField;
+  final bool? showBackButton;
+  final VoidCallback? onBack;
 
   /// 右侧自定义操作按钮列表
   final List<Widget>? actions;
@@ -145,6 +145,8 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
     this.title,
     this.searchField,
     this.actions,
+    this.showBackButton,
+    this.onBack,
     this.height = kToolbarHeight,
   });
 
@@ -153,7 +155,9 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    LocalRouterController controller = Get.find();
+    final controller = Get.isRegistered<LocalRouterController>()
+        ? Get.find<LocalRouterController>()
+        : null;
     final size = MediaQuery.of(context).size;
     final isMobile = size.width < size.height;
     final paddingTop = MediaQuery.of(context).padding.top;
@@ -181,14 +185,25 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
               child: Row(
                 children: [
                   SizedBox(width: 10),
-                  Obx(
-                    () => controller.canBack.value && !isMobile
-                        ? IconButton(
-                            onPressed: controller.goBack,
-                            icon: Icon(Icons.arrow_back),
-                          )
-                        : SizedBox.shrink(),
-                  ),
+                  Obx(() {
+                    final canBackLocal = controller?.canBack.value ?? false;
+                    final showBack =
+                        showBackButton ?? (canBackLocal && !isMobile);
+                    if (!showBack) return const SizedBox.shrink();
+                    return IconButton(
+                      onPressed:
+                          onBack ??
+                          () {
+                            if (canBackLocal) {
+                              controller?.goBack();
+                            } else if (Get.key.currentState?.canPop() ??
+                                false) {
+                              Get.back();
+                            }
+                          },
+                      icon: const Icon(Icons.arrow_back),
+                    );
+                  }),
                   // 标题区域
                   if (title != null)
                     Expanded(
@@ -212,7 +227,7 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
                   if (actions == null)
                     IconButton(
                       onPressed: () {
-                        controller.navigateTo('/settings');
+                        Get.toNamed('/settings');
                       },
                       icon: Icon(Icons.settings_outlined, size: 20),
                     ),

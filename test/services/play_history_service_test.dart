@@ -13,9 +13,9 @@ void main() {
     final tempDir = await Directory.systemTemp.createTemp('kgm_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async => tempDir.path,
-    );
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall methodCall) async => tempDir.path,
+        );
     await GetStorage.init();
   });
 
@@ -110,6 +110,40 @@ void main() {
       final songs = service.getSongs();
       expect(songs.length, 1);
       expect(songs.first.id, '2');
+    });
+
+    test('audio_id 为 0 的不同歌曲按 hash 区分、置顶且不连带删除', () async {
+      final a = SongPlayHistory(
+        id: '0',
+        name: '歌曲A',
+        cover: '',
+        playTime: 1000,
+        hash: 'hashA',
+        author: '歌手A',
+      );
+      final b = SongPlayHistory(
+        id: '0',
+        name: '歌曲B',
+        cover: '',
+        playTime: 2000,
+        hash: 'hashB',
+        author: '歌手B',
+      );
+      await service.addSong(a);
+      await service.addSong(b);
+      // 重复播放 A 只置顶 A，不会覆盖同 id='0' 的 B
+      await service.addSong(a.copyWith(playTime: 3000));
+
+      var songs = service.getSongs();
+      expect(songs.length, 2);
+      expect(songs.first.name, '歌曲A');
+      expect(songs.last.name, '歌曲B');
+
+      // 按 key 删除 A，B 不受影响
+      await service.removeSongs(['song:hashA']);
+      songs = service.getSongs();
+      expect(songs.length, 1);
+      expect(songs.single.name, '歌曲B');
     });
 
     test('清空所有歌曲记录', () async {

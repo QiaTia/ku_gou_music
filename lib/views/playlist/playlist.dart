@@ -82,11 +82,15 @@ class PlaylistScreen extends StatefulWidget {
   final String name;
   final String pic;
 
+  /// 可选自定义 Hero tag：不传时沿用 widget.id（兼容首页等现有入口）
+  final String heroTag;
+
   const PlaylistScreen({
     super.key,
     required this.id,
     this.pic = '',
     required this.name,
+    this.heroTag = '',
   });
 
   @override
@@ -113,6 +117,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     }
     super.dispose();
   }
+
+  String get _heroTag => widget.heroTag.isNotEmpty ? widget.heroTag : widget.id;
 
   String get _coverUrl =>
       widget.pic.isEmpty ? '' : getImageUri(widget.pic, size: 600);
@@ -341,7 +347,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Hero(
-                          tag: widget.id,
+                          tag: _heroTag,
                           child: _buildCover(_coverUrl, 148, radius: 12),
                         ),
                         const SizedBox(width: 24),
@@ -562,7 +568,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Hero(
-                    tag: widget.id,
+                    tag: _heroTag,
                     child: _buildCover(_coverUrl, 92, radius: 10),
                   ),
                   const SizedBox(width: 14),

@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/api/discover/discover.dart';
@@ -6,7 +5,7 @@ import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/ranking.controller.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/ranking_layout.dart';
 
-/// 新歌速递内容（对应 DiscoverNewSongContent.vue）
+/// 新歌速递内容
 class DiscoverNewSongContent extends StatefulWidget {
   const DiscoverNewSongContent({super.key});
 
@@ -16,22 +15,23 @@ class DiscoverNewSongContent extends StatefulWidget {
 
 class _DiscoverNewSongContentState extends State<DiscoverNewSongContent> {
   late final DiscoverNewSongController controller;
-
-  /// 组件私有滚动控制器：每个滚动视图独占一个，避免跨视图共享
   final ScrollController _scrollController = ScrollController();
+  late final DiscoverController _shellController;
 
   @override
   void initState() {
     super.initState();
-    controller = Get.put(DiscoverNewSongController());
-    Get.find<DiscoverController>().attachScroll(_scrollController);
+    controller = Get.isRegistered<DiscoverNewSongController>()
+        ? Get.find<DiscoverNewSongController>()
+        : Get.put(DiscoverNewSongController(), permanent: true);
+    _shellController = Get.find<DiscoverController>();
+    _shellController.registerScroll(DiscoverTab.newSong, _scrollController);
   }
 
   @override
   void dispose() {
-    Get.find<DiscoverController>().detachScroll(_scrollController);
+    _shellController.unregisterScroll(DiscoverTab.newSong, _scrollController);
     _scrollController.dispose();
-    Get.delete<DiscoverNewSongController>();
     super.dispose();
   }
 
@@ -42,51 +42,203 @@ class _DiscoverNewSongContentState extends State<DiscoverNewSongContent> {
     }
   }
 
+  Future<void> _goToPage(int page) async {
+    await controller.goToSongPage(page);
+    if (!mounted || controller.isFailed.value) return;
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      if (controller.isLoading.value) {
-        return const Center(child: CircularProgressIndicator());
-      }
-      if (controller.newSongs.isEmpty) {
-        return const _NewSongPlaceholder();
-      }
-      return Column(
-        children: [
-          Expanded(
-            child: ListView.separated(
-              controller: _scrollController,
-              padding: EdgeInsets.only(bottom: DiscoverLayout.bottomInset(context)),
-              itemCount: controller.newSongs.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 4),
-              itemBuilder: (context, index) => _NewSongItem(
-                song: controller.newSongs[index],
-                onTap: () => _playSong(controller.newSongs[index]),
-              ),
+      final currentSongs = controller.newSongs;
+      final isInitialLoading =
+          controller.isLoading.value && currentSongs.isEmpty;
+      final hasSongs = currentSongs.isNotEmpty;
+      final totalPages = controller.totalSongPages.value;
+      final page = controller.currentSongPage.value;
+      final onSurface = Theme.of(context).colorScheme.onSurface;
+
+      return CustomScrollView(
+        controller: _scrollController,
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              children: [
+                _NewSongSummaryBar(
+                  controller: controller,
+                  onPlayAll: controller.playAll,
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: DiscoverLoadingLine(
+                    active: controller.isLoading.value,
+                  ),
+                ),
+              ],
             ),
           ),
-          if (controller.totalSongPages.value > 1)
-            // 分页器在滚动区之外，移动端会被悬浮 TabBar 盖住，需要单独避让
-            Padding(
-              padding: EdgeInsets.only(
-                bottom: DiscoverLayout.isCompact(context)
-                    ? DiscoverLayout.mobileTabBarHeight
-                    : 0,
+          if (isInitialLoading)
+            const SliverToBoxAdapter(child: _NewSongSkeletonList())
+          else if (currentSongs.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: DiscoverStateView(
+                icon: Icons.fiber_new_outlined,
+                title: controller.isFailed.value ? '获取新歌失败'.tr : '暂无数据'.tr,
+                actionLabel: controller.isFailed.value ? '重试'.tr : null,
+                onAction: controller.isFailed.value
+                    ? controller.fetchNewSongs
+                    : null,
               ),
-              child: _SongPagination(controller: controller),
+            )
+          else
+            SliverToBoxAdapter(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: DiscoverLayout.panelColor(context),
+                  borderRadius: BorderRadius.circular(
+                    DiscoverLayout.panelRadius,
+                  ),
+                  border: Border.fromBorderSide(
+                    DiscoverLayout.panelBorder(context),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < currentSongs.length; i++) ...[
+                      if (i > 0)
+                        Divider(
+                          height: 1,
+                          thickness: 1,
+                          indent: DiscoverLayout.isCompact(context) ? 66 : 104,
+                          color: onSurface.withValues(alpha: 0.05),
+                        ),
+                      _NewSongItem(
+                        song: currentSongs[i],
+                        trackNumber: (page - 1) * newSongPageSize + i + 1,
+                        onTap: () => _playSong(currentSongs[i]),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
+          // 分页器作为列表末尾自然展示，不悬浮遮挡内容
+          if (hasSongs && totalPages > 1)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: _SongPagination(
+                  controller: controller,
+                  onGoTo: _goToPage,
+                ),
+              ),
+            ),
+          // 仅在滚动到底部后预留底部悬浮栏空间
+          SliverToBoxAdapter(
+            child: SizedBox(height: DiscoverLayout.bottomInset(context)),
+          ),
         ],
       );
     });
   }
 }
 
-/// 单曲行
+class _NewSongSummaryBar extends StatelessWidget {
+  final DiscoverNewSongController controller;
+  final Future<void> Function() onPlayAll;
+
+  const _NewSongSummaryBar({required this.controller, required this.onPlayAll});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+
+    return DiscoverFilterPanel(
+      child: Obx(() {
+        final count = controller.totalSongCount.value;
+        final page = controller.currentSongPage.value;
+        final pages = controller.totalSongPages.value;
+        final pageText = '第 @page / @total 页'.trParams({
+          'page': '$page',
+          'total': '$pages',
+        });
+        final countText = '@count首'.trParams({'count': '$count'});
+        final summary = count > 0 ? '$countText · $pageText' : pageText;
+
+        return Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.fiber_new_rounded, size: 16, color: primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        '新歌速递'.tr,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.85,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    summary,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: theme.colorScheme.onSurface.withValues(
+                        alpha: 0.52,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed:
+                  controller.newSongs.isEmpty || controller.isLoading.value
+                  ? null
+                  : onPlayAll,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 34),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              icon: const Icon(Icons.play_arrow_rounded, size: 17),
+              label: Text('播放全部'.tr, style: const TextStyle(fontSize: 12.5)),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+}
+
 class _NewSongItem extends StatefulWidget {
   final DiscoverNewSong song;
+  final int trackNumber;
   final VoidCallback onTap;
 
-  const _NewSongItem({required this.song, required this.onTap});
+  const _NewSongItem({
+    required this.song,
+    required this.trackNumber,
+    required this.onTap,
+  });
 
   @override
   State<_NewSongItem> createState() => _NewSongItemState();
@@ -97,7 +249,9 @@ class _NewSongItemState extends State<_NewSongItem> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
     final song = widget.song;
 
     return MouseRegion(
@@ -105,91 +259,90 @@ class _NewSongItemState extends State<_NewSongItem> {
       onExit: (_) => setState(() => _hovering = false),
       child: Material(
         color: _hovering
-            ? (isDark ? const Color(0xFF26282F) : const Color(0xFFF8F9FA))
+            ? onSurface.withValues(alpha: isDark ? 0.06 : 0.04)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
         child: InkWell(
-          borderRadius: BorderRadius.circular(8),
           onTap: widget.onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 48,
-                  height: 48,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        CachedNetworkImage(
-                          imageUrl: song.cover,
-                          fit: BoxFit.cover,
-                          placeholder: (_, _) =>
-                              Container(color: Colors.grey.withValues(alpha: 0.2)),
-                          errorWidget: (_, _, _) => Container(
-                            color: Colors.grey.withValues(alpha: 0.2),
-                            child: const Icon(Icons.music_note,
-                                color: Colors.grey, size: 20),
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth > 560;
+                final compact = constraints.maxWidth < 360;
+                return Row(
+                  children: [
+                    if (!compact) ...[
+                      SizedBox(
+                        width: 24,
+                        child: Text(
+                          '${widget.trackNumber}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: onSurface.withValues(alpha: 0.4),
                           ),
-                        ),
-                        AnimatedOpacity(
-                          opacity: _hovering ? 1 : 0,
-                          duration: const Duration(milliseconds: 200),
-                          child: Container(
-                            color: Colors.black.withValues(alpha: 0.4),
-                            alignment: Alignment.center,
-                            child: const Icon(
-                              Icons.play_arrow,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              song.songname,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.86)
-                                    : const Color(0xFF333333),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              song.authorName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.62)
-                                    : const Color(0xFF666666),
-                              ),
-                            ),
-                          ],
                         ),
                       ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        flex: 1,
+                      const SizedBox(width: 10),
+                    ],
+                    SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          DiscoverCoverImage(imageUrl: song.cover, radius: 9),
+                          AnimatedOpacity(
+                            opacity: _hovering ? 1 : 0,
+                            duration: const Duration(milliseconds: 160),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.38),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            song.songname,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: onSurface.withValues(alpha: 0.88),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            song.authorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: onSurface.withValues(alpha: 0.56),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (wide) ...[
+                      const SizedBox(width: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 140),
                         child: Text(
                           song.albumName,
                           maxLines: 1,
@@ -197,26 +350,22 @@ class _NewSongItemState extends State<_NewSongItem> {
                           textAlign: TextAlign.right,
                           style: TextStyle(
                             fontSize: 12,
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.42)
-                                : const Color(0xFF999999),
+                            color: onSurface.withValues(alpha: 0.45),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 16),
-                      Text(
-                        formatMilliseconds(song.timelength),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.42)
-                              : const Color(0xFF999999),
-                        ),
-                      ),
                     ],
-                  ),
-                ),
-              ],
+                    const SizedBox(width: 12),
+                    Text(
+                      formatMilliseconds(song.timelength),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: onSurface.withValues(alpha: 0.42),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -225,66 +374,82 @@ class _NewSongItemState extends State<_NewSongItem> {
   }
 }
 
-/// 分页器：上一页 / 页码（含省略号）/ 下一页
 class _SongPagination extends StatelessWidget {
   final DiscoverNewSongController controller;
+  final ValueChanged<int> onGoTo;
 
-  const _SongPagination({required this.controller});
+  const _SongPagination({required this.controller, required this.onGoTo});
 
   @override
   Widget build(BuildContext context) {
     return Obx(() {
       final currentPage = controller.currentSongPage.value;
       final totalPages = controller.totalSongPages.value;
+      final loading = controller.isLoading.value;
       final pageNumbers = controller.buildPageNumbers(totalPages, currentPage);
 
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        // 单行横向排列，空间不足时横向滑动
-        child: Center(
-          child: SizedBox(
-            height: 36,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Row(
-                children: [
-                  _PageNavButton(
-                    label: '上一页'.tr,
-                    enabled: currentPage > 1,
-                    onPressed: controller.prevSongPage,
-                  ),
-                  const SizedBox(width: 10),
-                  for (final (index, page) in pageNumbers.indexed) ...[
-                    if (index > 0) const SizedBox(width: 5),
-                    page is int
-                        ? _PageNumberButton(
-                            page: page,
-                            active: page == currentPage,
-                            onPressed: () => controller.goToSongPage(page),
-                          )
-                        : _Ellipsis(),
-                  ],
-                  const SizedBox(width: 10),
-                  _PageNavButton(
-                    label: '下一页'.tr,
-                    enabled: currentPage < totalPages,
-                    onPressed: controller.nextSongPage,
-                  ),
+      return Center(
+        child: SizedBox(
+          height: 32,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: '上一页'.tr,
+                  onPressed: !loading && currentPage > 1
+                      ? () => onGoTo(currentPage - 1)
+                      : null,
+                  style: _navButtonStyle(context),
+                  icon: const Icon(Icons.chevron_left_rounded, size: 20),
+                ),
+                const SizedBox(width: 8),
+                for (final (index, page) in pageNumbers.indexed) ...[
+                  if (index > 0) const SizedBox(width: 5),
+                  page is int
+                      ? _PageNumberButton(
+                          page: page,
+                          active: page == currentPage,
+                          onPressed: loading ? null : () => onGoTo(page),
+                        )
+                      : const SizedBox(
+                          width: 24,
+                          child: Text('...', textAlign: TextAlign.center),
+                        ),
                 ],
-              ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: '下一页'.tr,
+                  onPressed: !loading && currentPage < totalPages
+                      ? () => onGoTo(currentPage + 1)
+                      : null,
+                  style: _navButtonStyle(context),
+                  icon: const Icon(Icons.chevron_right_rounded, size: 20),
+                ),
+              ],
             ),
           ),
         ),
       );
     });
   }
+
+  ButtonStyle _navButtonStyle(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return IconButton.styleFrom(
+      minimumSize: const Size(32, 32),
+      maximumSize: const Size(32, 32),
+      backgroundColor: DiscoverLayout.panelColor(context),
+      foregroundColor: onSurface.withValues(alpha: 0.75),
+    );
+  }
 }
 
 class _PageNumberButton extends StatelessWidget {
   final int page;
   final bool active;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   const _PageNumberButton({
     required this.page,
@@ -294,33 +459,39 @@ class _PageNumberButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primary = Theme.of(context).colorScheme.primary;
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Material(
       color: active
-          ? primary
-          : isDark
-              ? const Color(0xFF2A2A2A)
-              : const Color(0xFFF5F5F5),
-      borderRadius: BorderRadius.circular(4),
+          ? primary.withValues(alpha: isDark ? 0.2 : 0.12)
+          : DiscoverLayout.panelColor(context),
+      borderRadius: BorderRadius.circular(10),
       child: InkWell(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(10),
         onTap: onPressed,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 40),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          constraints: const BoxConstraints(minWidth: 32),
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: active
+                  ? primary.withValues(alpha: 0.26)
+                  : theme.colorScheme.onSurface.withValues(alpha: 0.05),
+            ),
+          ),
           child: Text(
             '$page',
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 12.5,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
               color: active
-                  ? Colors.white
-                  : isDark
-                      ? Colors.white.withValues(alpha: 0.86)
-                      : const Color(0xFF333333),
+                  ? primary
+                  : theme.colorScheme.onSurface.withValues(alpha: 0.72),
             ),
           ),
         ),
@@ -329,115 +500,61 @@ class _PageNumberButton extends StatelessWidget {
   }
 }
 
-class _Ellipsis extends StatelessWidget {
+class _NewSongSkeletonList extends StatelessWidget {
+  const _NewSongSkeletonList();
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = discoverSkeletonColor(context);
     return Container(
-      width: 30,
-      height: 36,
-      alignment: Alignment.center,
-      child: Text(
-        '...',
-        style: TextStyle(
-          fontSize: 13,
-          color: isDark ? Colors.white.withValues(alpha: 0.42) : const Color(0xFF999999),
-        ),
+      decoration: BoxDecoration(
+        color: DiscoverLayout.panelColor(context),
+        borderRadius: BorderRadius.circular(DiscoverLayout.panelRadius),
       ),
-    );
-  }
-}
-
-class _PageNavButton extends StatelessWidget {
-  final String label;
-  final bool enabled;
-  final VoidCallback onPressed;
-
-  const _PageNavButton({
-    required this.label,
-    required this.enabled,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Material(
-      color: isDark ? const Color(0xFF1D1D1D) : Colors.white,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: enabled ? onPressed : null,
-        child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 15),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isDark ? const Color(0xFF333333) : const Color(0xFFDDDDDD),
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              color: enabled
-                  ? (isDark ? Colors.white.withValues(alpha: 0.86) : const Color(0xFF333333))
-                  : (isDark ? Colors.white.withValues(alpha: 0.42) : const Color(0xFF999999)),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 暂无数据占位
-class _NewSongPlaceholder extends StatelessWidget {
-  const _NewSongPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primary = Theme.of(context).colorScheme.primary;
-
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 40),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1D1D1D) : Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
-              blurRadius: isDark ? 28 : 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '新歌速递'.tr,
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
-                color: primary,
+      child: Column(
+        children: [
+          for (var i = 0; i < 10; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          height: 13,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Container(
+                          height: 11,
+                          width: 120,
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              '暂无数据'.tr,
-              style: TextStyle(
-                fontSize: 14,
-                color: isDark ? Colors.white.withValues(alpha: 0.6) : const Color(0xFF8B8F9C),
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

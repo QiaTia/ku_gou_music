@@ -22,8 +22,15 @@ class PlaylistItemStruct {
   String name;
   String pic;
   String global_collection_id;
+
   /// 是否带有 authors 字段（收藏的专辑区别于收藏的歌单）
   bool has_authors;
+
+  /// 专辑数字 ID（收藏的专辑可用其打开专辑曲目弹窗）
+  int albumid;
+
+  /// 专辑/歌单作者名（有 authors 时取首个作者）
+  String authorName;
 
   PlaylistItemStruct({
     required this.count,
@@ -38,22 +45,39 @@ class PlaylistItemStruct {
     required this.global_collection_id,
     required this.pic,
     required this.has_authors,
+    this.albumid = 0,
+    this.authorName = '',
   });
 
   factory PlaylistItemStruct.fromJson(Map<String, dynamic> json) {
+    final rawAlbumId = json['albumid'];
+    final albumid = rawAlbumId is num
+        ? rawAlbumId.toInt()
+        : int.tryParse('${rawAlbumId ?? ''}') ?? 0;
+    var authorName = json['singername']?.toString() ?? '';
+    final authors = json['authors'];
+    if (authors is List && authors.isNotEmpty && authors.first is Map) {
+      final first = authors.first as Map;
+      authorName =
+          (first['name'] ?? first['author_name'] ?? authorName)?.toString() ??
+          authorName;
+    }
+
     return PlaylistItemStruct(
       count: json['count'] ?? 0,
       status: json['status'] ?? 1,
-      create_time: json['create_time'],
-      create_user_pic: json['create_user_pic'],
-      tags: json['tags'] ?? '',
-      list_create_userid: json['list_create_userid'],
-      list_create_gid: json['list_create_gid'],
-      is_publish: json['is_publish'],
-      name: json['name'],
+      create_time: json['create_time'] ?? 0,
+      create_user_pic: json['create_user_pic'] ?? '',
+      tags: json['tags']?.toString() ?? '',
+      list_create_userid: json['list_create_userid'] ?? 0,
+      list_create_gid: json['list_create_gid']?.toString() ?? '',
+      is_publish: json['is_publish'] ?? 0,
+      name: json['name']?.toString() ?? '',
       pic: json['pic'] is String ? getImageUri(json['pic']) : '',
-      global_collection_id: json['global_collection_id'],
+      global_collection_id: json['global_collection_id']?.toString() ?? '',
       has_authors: json['authors'] != null,
+      albumid: albumid,
+      authorName: authorName,
     );
   }
 
@@ -79,8 +103,10 @@ class ListenSong {
   final String hash;
   final String name;
   final String singername;
+
   /// 封面（含 {size} 占位）
   final String image;
+
   /// 时长（秒）
   final int duration;
 
@@ -145,22 +171,33 @@ class MyPlaylistController extends GetxController {
 
   /// 我创建的歌单（"我喜欢"排最前）
   final userPlaylists = <PlaylistItemStruct>[].obs;
+
   /// 我收藏的歌单
   final collectedPlaylists = <PlaylistItemStruct>[].obs;
+
   /// 我收藏的专辑
   final collectedAlbums = <PlaylistItemStruct>[].obs;
+
   /// 我关注的歌手（source == 7）
   final followedArtists = <FollowUser>[].obs;
+
   /// 我关注的好友（无 singerid）
   final collectedFriends = <FollowUser>[].obs;
+
   /// 听歌历史
   final listenHistory = <ListenSong>[].obs;
 
   final RxInt selectedTab = 0.obs;
   final RxBool isLoading = true.obs;
+
+  /// 用于「我喜欢听」折叠状态（持久化保存，可随时重新展开）
   final RxBool isListenSectionHidden = false.obs;
+  final RxBool isSigningIn = false.obs;
+  final RxBool isGettingVip = false.obs;
 
   bool _loginExpiredHandled = false;
+  int? _loadedUserId;
+  DateTime? _lastLoadedAt;
 
   static const _listenHiddenKey = 'library:listen-section-hidden';
 
@@ -169,19 +206,53 @@ class MyPlaylistController extends GetxController {
     super.onInit();
     final storage = GetStorage();
     isListenSectionHidden.value = storage.read(_listenHiddenKey) == 1;
-    _loadData();
+    if (userInstance.token.isNotEmpty) {
+      _loadData();
+    } else {
+      isLoading.value = false;
+    }
   }
 
   Future<void> _loadData() async {
+    if (userInstance.token.isEmpty) {
+      isLoading.value = false;
+      return;
+    }
     isLoading.value = true;
-    await Future.wait([
-      _loadUserDetail(),
-      _loadVipInfo(),
-      _loadListenHistory(),
-      _loadPlaylist(),
-      _loadFollowList(),
-    ]);
-    isLoading.value = false;
+    try {
+      await Future.wait([
+        _loadUserDetail(),
+        _loadVipInfo(),
+        _loadListenHistory(),
+        _loadPlaylist(),
+        _loadFollowList(),
+      ]);
+      _loadedUserId = userInstance.userid;
+      _lastLoadedAt = DateTime.now();
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  /// 手动下拉刷新 / 点击刷新按钮
+  Future<void> refreshData() => _loadData();
+
+  /// 切回「我的」Tab 时按需刷新（换号立即刷新，同号超过 2 分钟或资料缺失才刷新）
+  Future<void> ensureFreshOnEnter() async {
+    if (userInstance.token.isEmpty) {
+      isLoading.value = false;
+      return;
+    }
+    if (isLoading.value) return;
+    final lastLoaded = _lastLoadedAt;
+    final stale =
+        lastLoaded == null ||
+        DateTime.now().difference(lastLoaded) > const Duration(minutes: 2);
+    if (_loadedUserId != userInstance.userid ||
+        stale ||
+        userInfo.value == null) {
+      await _loadData();
+    }
   }
 
   /// 登录状态失效：清空登录信息，自动退出并跳转登录页
@@ -235,13 +306,11 @@ class MyPlaylistController extends GetxController {
       vipInfo.value = await getUserVipInfo();
     } catch (e) {
       print('[My] 获取用户VIP信息失败: $e'.tr);
-      // VIP 信息接口失败视为登录失效（与 Vue 行为一致）
-      _handleLoginExpired();
+      // VIP 接口偶发网络失败不应直接清空登录态；登录失效由歌单接口状态统一处理
     }
   }
 
   Future<void> _loadListenHistory() async {
-    if (isListenSectionHidden.value) return;
     try {
       final res = await getUserListenHistory(type: 1);
       final lists = res.body?['data']?['lists'];
@@ -262,11 +331,13 @@ class MyPlaylistController extends GetxController {
   Future<void> _loadPlaylist() async {
     try {
       final res = await getUserPlaylist(pagesize: 500);
-      if (!res.body!.containsKey('data')) {
-        _handleLoginExpired();
+      final body = res.body;
+      if (body == null || !body.containsKey('data')) {
+        if (userInstance.token.isNotEmpty) _handleLoginExpired();
         return;
       }
-      final list = res.body!['data']?['info'];
+      final data = body['data'];
+      final list = data is Map ? data['info'] : null;
       if (list is! List) return;
 
       final userid = userInstance.userid;
@@ -277,11 +348,13 @@ class MyPlaylistController extends GetxController {
       // Vue: 先按 sort 字段排序
       items.sort((a, b) => 0);
 
-      userPlaylists.value = items
-          .where((p) =>
-              p.list_create_userid == userid || p.name == '我喜欢'.tr)
-          .toList()
-        ..sort((a, b) => a.name == '我喜欢'.tr ? -1 : 0);
+      userPlaylists.value =
+          items
+              .where(
+                (p) => p.list_create_userid == userid || p.name == '我喜欢'.tr,
+              )
+              .toList()
+            ..sort((a, b) => a.name == '我喜欢'.tr ? -1 : 0);
 
       collectedPlaylists.value = items
           .where((p) => p.list_create_userid != userid && !p.has_authors)
@@ -316,47 +389,60 @@ class MyPlaylistController extends GetxController {
     }
   }
 
-  /// 关闭"我喜欢听"区块（持久化）
+  /// 切换「我喜欢听」折叠/展开（持久化，保留已加载数据可随时展开）
+  void toggleListenSection() {
+    final next = !isListenSectionHidden.value;
+    GetStorage().write(_listenHiddenKey, next ? 1 : 0);
+    isListenSectionHidden.value = next;
+  }
+
+  /// 兼容旧方法名：收起区块（不再清空数据，不再永久隐藏）
   void hideListenSection() {
-    GetStorage().write(_listenHiddenKey, 1);
-    isListenSectionHidden.value = true;
-    listenHistory.clear();
+    if (!isListenSectionHidden.value) toggleListenSection();
   }
 
   /// 签到领取 VIP
   Future<void> signIn() async {
+    if (isSigningIn.value) return;
+    isSigningIn.value = true;
     try {
       final res = await signInForVip();
       final status = res.body?['status'];
       final hours = res.body?['data']?['award_vip_hour'] ?? 0;
       if (status == 1) {
-        Get.snackbar('签到'.tr, '签到成功，获得$hours小时VIP时长'.tr);
+        Get.snackbar(
+          '签到'.tr,
+          '签到成功，获得@hours小时VIP时长'.trParams({'hours': '$hours'}),
+        );
       } else {
         Get.snackbar('签到'.tr, '签到失败'.tr);
       }
     } catch (e) {
       Get.snackbar('签到'.tr, '签到失败![该接口将在未来被移除]'.tr);
+    } finally {
+      isSigningIn.value = false;
     }
   }
 
   /// 领取一天 VIP（询问是否升级概念版）
   Future<void> getVip() async {
-    final today =
-        DateTime.now().toString().split(' ')[0]; // yyyy-MM-dd
+    if (isGettingVip.value) return;
+    isGettingVip.value = true;
     try {
+      final today = DateTime.now().toString().split(' ')[0]; // yyyy-MM-dd
       await receiveDayVip(today);
       final upgrade = await Get.dialog<bool>(
         AlertDialog(
-          title:  Text('升级 VIP'.tr),
-          content:  Text('是否继续升级至概念版VIP，享受更高音质?'.tr),
+          title: Text('升级 VIP'.tr),
+          content: Text('是否继续升级至概念版VIP，享受更高音质?'.tr),
           actions: [
             TextButton(
               onPressed: () => Get.back(result: false),
-              child:  Text('取消'.tr),
+              child: Text('取消'.tr),
             ),
             TextButton(
               onPressed: () => Get.back(result: true),
-              child:  Text('升级'.tr),
+              child: Text('升级'.tr),
             ),
           ],
         ),
@@ -375,6 +461,8 @@ class MyPlaylistController extends GetxController {
       }
     } catch (e) {
       Get.snackbar('VIP', '获取VIP失败，请稍后再试'.tr);
+    } finally {
+      isGettingVip.value = false;
     }
   }
 
@@ -404,7 +492,7 @@ class MyPlaylistController extends GetxController {
         audio_id: 0,
         cover: song.cover(size: 480),
         mvhash: '',
-        timelen: song.duration,
+        timelen: song.duration * 1000,
         origin_name: song.name,
         privilege: 0,
         author: song.singername,
@@ -414,11 +502,11 @@ class MyPlaylistController extends GetxController {
     );
   }
 
-  /// 把听歌历史全部加入播放列表
-  void addAllSongsToQueue() {
+  /// 播放「我喜欢听」全部歌曲（加载播放队列并立即播放第一首）
+  Future<void> addAllSongsToQueue() async {
     if (listenHistory.isEmpty) return;
     final musicController = Get.find<MusicController>();
-    musicController.loadPlaylistMusic(
+    await musicController.loadPlaylistMusic(
       listenHistory.map((song) {
         return SongItemStruct(
           hash: song.hash,
@@ -426,7 +514,7 @@ class MyPlaylistController extends GetxController {
           audio_id: 0,
           cover: song.cover(size: 480),
           mvhash: '',
-          timelen: song.duration,
+          timelen: song.duration * 1000,
           origin_name: song.name,
           privilege: 0,
           author: song.singername,
@@ -435,6 +523,7 @@ class MyPlaylistController extends GetxController {
         );
       }).toList(),
     );
+    await musicController.playSong(0);
   }
 
   /// 打开创建歌单输入框
@@ -442,23 +531,23 @@ class MyPlaylistController extends GetxController {
     final textController = TextEditingController();
     Get.dialog<bool>(
       AlertDialog(
-        title:  Text('创建歌单'.tr),
+        title: Text('创建歌单'.tr),
         content: TextField(
           controller: textController,
           autofocus: true,
-          decoration:  InputDecoration(hintText: '请输入新的歌单名称'.tr),
+          decoration: InputDecoration(hintText: '请输入新的歌单名称'.tr),
         ),
         actions: [
           TextButton(
             onPressed: () => Get.back(result: false),
-            child:  Text('取消'.tr),
+            child: Text('取消'.tr),
           ),
           TextButton(
             onPressed: () {
               Get.back(result: true);
               createPlaylist(textController.text);
             },
-            child:  Text('创建'.tr),
+            child: Text('创建'.tr),
           ),
         ],
       ),

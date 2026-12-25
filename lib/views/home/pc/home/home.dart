@@ -218,7 +218,6 @@ class _HomePageState extends State<HomeTopPage> {
   Widget _buildHeader(BuildContext context, bool isCompact) {
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
-    final router = Get.find<LocalRouterController>();
 
     final refreshButton = IconButton(
       tooltip: '刷新'.tr,
@@ -230,11 +229,7 @@ class _HomePageState extends State<HomeTopPage> {
     );
     final settingsButton = IconButton(
       tooltip: '设置'.tr,
-      onPressed: () {
-        if (Get.isRegistered<LocalRouterController>()) {
-          router.navigateTo('/settings');
-        }
-      },
+      onPressed: () => Get.toNamed('/settings'),
       icon: Icon(
         Icons.settings_outlined,
         color: onSurface.withValues(alpha: 0.75),

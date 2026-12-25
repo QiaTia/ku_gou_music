@@ -4,14 +4,21 @@ import 'dart:convert';
 
 /// 播放记录项基类
 abstract class PlayHistoryItem {
-  /// 唯一标识
+  /// 唯一标识（业务 ID，歌曲在 audio_id 缺失时可能为 '0'）
   String get id;
+
+  /// 跨记录稳定的去重/选择键（歌曲优先使用 hash）
+  String get key;
+
   /// 名称
   String get name;
+
   /// 封面图
   String get cover;
+
   /// 播放时间戳
   int get playTime;
+
   /// 类型
   PlayHistoryType get type;
 
@@ -20,9 +27,9 @@ abstract class PlayHistoryItem {
 
 /// 播放记录类型
 enum PlayHistoryType {
-  song,     // 歌曲
+  song, // 歌曲
   playlist, // 歌单
-  album,    // 专辑
+  album, // 专辑
 }
 
 /// 歌曲播放记录
@@ -37,18 +44,27 @@ class SongPlayHistory implements PlayHistoryItem {
   final int playTime;
   @override
   final PlayHistoryType type = PlayHistoryType.song;
+  @override
+  String get key => hash.isNotEmpty ? 'song:$hash' : 'song:$id';
+
   /// 歌曲hash
   final String hash;
+
   /// 歌手名
   final String author;
+
   /// 歌曲时长(秒)
   final int timelen;
+
   /// 音质特权
   final int privilege;
+
   /// 是否SQ
   final bool isSq;
+
   /// 是否HQ
   final bool isHq;
+
   /// MV hash
   final String mvhash;
 
@@ -82,19 +98,20 @@ class SongPlayHistory implements PlayHistoryItem {
     'mvhash': mvhash,
   };
 
-  factory SongPlayHistory.fromJson(Map<String, dynamic> json) => SongPlayHistory(
-    id: json['id'] ?? '',
-    name: json['name'] ?? '',
-    cover: json['cover'] ?? '',
-    playTime: json['playTime'] ?? 0,
-    hash: json['hash'] ?? '',
-    author: json['author'] ?? '',
-    timelen: json['timelen'] ?? 0,
-    privilege: json['privilege'] ?? 0,
-    isSq: json['isSq'] ?? false,
-    isHq: json['isHq'] ?? false,
-    mvhash: json['mvhash'] ?? '',
-  );
+  factory SongPlayHistory.fromJson(Map<String, dynamic> json) =>
+      SongPlayHistory(
+        id: json['id'] ?? '',
+        name: json['name'] ?? '',
+        cover: json['cover'] ?? '',
+        playTime: json['playTime'] ?? 0,
+        hash: json['hash'] ?? '',
+        author: json['author'] ?? '',
+        timelen: json['timelen'] ?? 0,
+        privilege: json['privilege'] ?? 0,
+        isSq: json['isSq'] ?? false,
+        isHq: json['isHq'] ?? false,
+        mvhash: json['mvhash'] ?? '',
+      );
 
   /// 创建副本并修改指定字段
   SongPlayHistory copyWith({
@@ -136,12 +153,18 @@ class PlaylistPlayHistory implements PlayHistoryItem {
   final int playTime;
   @override
   final PlayHistoryType type = PlayHistoryType.playlist;
+  @override
+  String get key => 'playlist:$id';
+
   /// 创建者昵称
   final String? nickname;
+
   /// 播放量
   final int? playCount;
+
   /// 歌曲数量
   final int? songCount;
+
   /// 简介
   final String? intro;
 
@@ -169,16 +192,17 @@ class PlaylistPlayHistory implements PlayHistoryItem {
     'intro': intro,
   };
 
-  factory PlaylistPlayHistory.fromJson(Map<String, dynamic> json) => PlaylistPlayHistory(
-    id: json['id'] ?? '',
-    name: json['name'] ?? '',
-    cover: json['cover'] ?? '',
-    playTime: json['playTime'] ?? 0,
-    nickname: json['nickname'],
-    playCount: json['playCount'],
-    songCount: json['songCount'],
-    intro: json['intro'],
-  );
+  factory PlaylistPlayHistory.fromJson(Map<String, dynamic> json) =>
+      PlaylistPlayHistory(
+        id: json['id'] ?? '',
+        name: json['name'] ?? '',
+        cover: json['cover'] ?? '',
+        playTime: json['playTime'] ?? 0,
+        nickname: json['nickname'],
+        playCount: json['playCount'],
+        songCount: json['songCount'],
+        intro: json['intro'],
+      );
 
   /// 创建副本并修改指定字段
   PlaylistPlayHistory copyWith({
@@ -214,12 +238,18 @@ class AlbumPlayHistory implements PlayHistoryItem {
   final int playTime;
   @override
   final PlayHistoryType type = PlayHistoryType.album;
+  @override
+  String get key => 'album:$id';
+
   /// 歌手名
   final String? singerName;
+
   /// 发行时间
   final String? publishTime;
+
   /// 歌曲数量
   final int? songCount;
+
   /// 简介
   final String? intro;
 
@@ -247,16 +277,17 @@ class AlbumPlayHistory implements PlayHistoryItem {
     'intro': intro,
   };
 
-  factory AlbumPlayHistory.fromJson(Map<String, dynamic> json) => AlbumPlayHistory(
-    id: json['id'] ?? '',
-    name: json['name'] ?? '',
-    cover: json['cover'] ?? '',
-    playTime: json['playTime'] ?? 0,
-    singerName: json['singerName'],
-    publishTime: json['publishTime'],
-    songCount: json['songCount'],
-    intro: json['intro'],
-  );
+  factory AlbumPlayHistory.fromJson(Map<String, dynamic> json) =>
+      AlbumPlayHistory(
+        id: json['id'] ?? '',
+        name: json['name'] ?? '',
+        cover: json['cover'] ?? '',
+        playTime: json['playTime'] ?? 0,
+        singerName: json['singerName'],
+        publishTime: json['publishTime'],
+        songCount: json['songCount'],
+        intro: json['intro'],
+      );
 }
 
 /// 播放记录服务 - 使用GetStorage本地缓存
@@ -278,8 +309,11 @@ class PlayHistoryService {
   /// 添加歌曲播放记录
   Future<void> addSong(SongPlayHistory song) async {
     final list = _getSongs();
-    // 移除重复项（如果存在则移到最前面）
-    list.removeWhere((item) => item.id == song.id);
+    // 按 key（优先 hash）去重，避免 audio_id 为 0 的不同歌曲互相覆盖
+    list.removeWhere(
+      (item) =>
+          item.key == song.key || (song.hash.isEmpty && item.id == song.id),
+    );
     list.insert(0, song);
     // 限制数量
     if (list.length > maxCacheCount) {
@@ -310,10 +344,10 @@ class PlayHistoryService {
     await _storage.write(_songsKey, jsonEncode(jsonList));
   }
 
-  /// 删除歌曲记录
+  /// 删除歌曲记录（兼容传 id 或 key）
   Future<void> removeSongs(List<String> ids) async {
     final list = _getSongs();
-    list.removeWhere((item) => ids.contains(item.id));
+    list.removeWhere((item) => ids.contains(item.id) || ids.contains(item.key));
     await _saveSongs(list);
   }
 
@@ -357,10 +391,10 @@ class PlayHistoryService {
     await _storage.write(_playlistsKey, jsonEncode(jsonList));
   }
 
-  /// 删除歌单记录
+  /// 删除歌单记录（兼容传 id 或 key）
   Future<void> removePlaylists(List<String> ids) async {
     final list = _getPlaylists();
-    list.removeWhere((item) => ids.contains(item.id));
+    list.removeWhere((item) => ids.contains(item.id) || ids.contains(item.key));
     await _savePlaylists(list);
   }
 
@@ -404,10 +438,10 @@ class PlayHistoryService {
     await _storage.write(_albumsKey, jsonEncode(jsonList));
   }
 
-  /// 删除专辑记录
+  /// 删除专辑记录（兼容传 id 或 key）
   Future<void> removeAlbums(List<String> ids) async {
     final list = _getAlbums();
-    list.removeWhere((item) => ids.contains(item.id));
+    list.removeWhere((item) => ids.contains(item.id) || ids.contains(item.key));
     await _saveAlbums(list);
   }
 
@@ -419,14 +453,11 @@ class PlayHistoryService {
   // ========== 通用方法 ==========
 
   /// 获取所有记录总数
-  int get totalCount => getSongs().length + getPlaylists().length + getAlbums().length;
+  int get totalCount =>
+      getSongs().length + getPlaylists().length + getAlbums().length;
 
   /// 清空所有记录
   Future<void> clearAll() async {
-    await Future.wait([
-      clearSongs(),
-      clearPlaylists(),
-      clearAlbums(),
-    ]);
+    await Future.wait([clearSongs(), clearPlaylists(), clearAlbums()]);
   }
 }

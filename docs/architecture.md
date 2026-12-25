@@ -49,41 +49,58 @@ main()
 
 测试中需要替换依赖时（如集成测试注入 `FakeAudioService`），必须先于 `MusicController` 注册 fake，使 `Get.find<AudioService>()` 命中注入实例；每个用例前通过 `Get.reset()` + 重新初始化存储做隔离。
 
-## 双层路由体系
+## 壳层与顶层路由体系
 
-### 顶层路由（GetMaterialApp）
+### 顶层独立路由（根 Navigator / GetMaterialApp.routes）
 
-定义于 `lib/main.dart`，整页跳转用 `Get.toNamed`：
+定义于 `lib/views/home/pc/router/config.dart` 的 `appRoutes`，在 `main.dart` 挂载到 `GetMaterialApp.routes`，整页跳转统一用 `Get.toNamed`：
 
 | 路由                 | 页面                                                  |
 | ------------------ | --------------------------------------------------- |
+| `/search`          | 搜索页（SearchPage，`arguments['initialKeyword']`）      |
+| `/settings`        | 设置页（SettingsPage，根路由全屏覆盖壳层）                   |
 | `/player`          | 播放页（MusicPlayerScreen）                              |
 | `/playlist`        | 当前播放列表（CurrentPlaylistScreen）                       |
 | `/login`           | 登录页（LoginPage）                                      |
 | `/playlist/detail` | 歌单详情（PlaylistScreen，通过 arguments 传 name / id / pic） |
+| `/artist/detail`   | 歌手详情（ArtistScreen）                                |
+| `/mv`              | MV 播放页（MvScreen）                                   |
 
-### 嵌套路由（LocalRouter）
+所有顶层路由都 push 到根 `Navigator`，因此：
 
-PC 端在主布局内部维护独立 `Navigator`（`lib/views/home/pc/router/router.dart`）：
+- 使用原生 `MaterialPageRoute` / 平台默认转场（iOS/macOS Cupertino 滑动与侧滑返回、Android Material 转场与预测性返回），不再受内嵌 `Navigator` 隔离；
+- 与首页、发现页等壳层页面共享同一个 `HeroController`，支持跨页 Hero 动画；
+- 系统返回键由框架直接 `pop` 最上层根路由，不会误触发移动端的「确认退出应用」。
 
-- 路由表：`/home`、`/plaza`、`/ranking`、`/recently`、`/my`、`/search`
+### 一级壳路由（LocalRouter + IndexedStack）
 
-- PC 端通过 sidebar 调用 `LocalRouterController.navigateTo()` 切换；移动端通过底部 Tab 切换
+`lib/views/home/pc/router/router.dart` 中的 `LocalRouter` 不再维护内嵌 `Navigator` 压栈，而是使用**懒加载 `IndexedStack`**：
 
-- `LocalRouterController` 维护 `openRouteList` 栈与 `canBack` 状态，支持内层返回
+- 路由表（`config.dart` 的 `routes`）只包含一级 Tab：`/home`、`/discover`、`/recently`、`/my`；
+- 首次切换到某 Tab 才创建对应页面，之后保持存活并保留滚动位置/页面状态，未激活页通过 `TickerMode(enabled: false)` 暂停动画；
+- `navigateTo('/search' | '/settings')` 会转发到根路由，其余一级路由只更新 `currentRoute`，不会增长 `Navigator` 栈；
+- 移动端壳层 `PopScope` 行为：若存在根路由则交给根路由 `pop`；否则非首页 Tab 先回到 `/home`；已在 `/home` 时执行双击退出确认。
 
-## 双端自适应布局
+## 双端自适应布局与响应式侧栏
 
-`MyApp.build` 中按屏幕宽高比切换：
+`MyApp` 在 `GetMaterialApp` 内部通过 `Builder` 读取 `MediaQuery.sizeOf(context)`，按屏幕宽高比切换壳层，窗口缩放或旋转时自动响应：
 
 ```dart
-final isMobile = size.width < size.height;
-home: isMobile ? const MobileLayoutPage() : const HomePage(),
+home: Builder(
+  builder: (context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width < size.height
+        ? const MobileLayoutPage()
+        : const HomePage();
+  },
+),
 ```
 
-- **移动端**（`lib/views/home/mobile/`）：液态玻璃悬浮 TabBar（`liquid_glass_bottom_bar.dart`）+ 迷你播放条（`mini_player_bar.dart`，无歌曲时自动折叠），`Stack` + `SafeArea` 层级布局
-
-- **PC 端**（`lib/views/home/pc/`）：`layout/`（sidebar / title\_bar / bottom\_control）承载框架，内部嵌套 LocalRouter 渲染 home / plaza / ranking / recently 等页面
+- **移动端**（`lib/views/home/mobile/`）：液态玻璃悬浮 TabBar（`liquid_glass_bottom_bar.dart`），高亮索引由 `LocalRouterController.currentRoute` 派生，外部代码切换 Tab 时底栏状态同步
+- **桌面/横屏壳层**（`lib/views/home/pc/`）：`layout/`（sidebar / title\_bar / bottom\_control）承载框架，内部由 `LocalRouter` 渲染一级 Tab
+- **响应式侧栏**（`sidebar.dart`）：
+  - 展开宽度 `200px`；宽度小于 `Sidebar.autoCollapseBreakpoint`（`1080px`）时自动收起为 `68px` 图标栏（悬停 Tooltip 显示名称）；
+  - 侧栏头部按钮（`sidebarCollapseToggle`）支持手动展开/收起；跨越断点时恢复自动策略，同一断点内保持用户手动选择。
 
 ## 服务层
 

@@ -205,5 +205,222 @@ void main() {
       expect(find.text('测试专辑'), findsOneWidget);
       expect(find.text('测试歌手'), findsOneWidget);
     });
+
+    testWidgets('编辑模式复选框与已选计数实时刷新，同 id 歌曲删除互不影响', (WidgetTester tester) async {
+      final service = PlayHistoryService();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await service.addSong(
+        SongPlayHistory(
+          id: '0',
+          name: '第一首',
+          cover: '',
+          playTime: now - 1000,
+          hash: 'hashFirst',
+          author: '歌手甲',
+        ),
+      );
+      await service.addSong(
+        SongPlayHistory(
+          id: '0',
+          name: '第二首',
+          cover: '',
+          playTime: now,
+          hash: 'hashSecond',
+          author: '歌手乙',
+        ),
+      );
+      controller.loadHistory();
+
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.pumpAndSettle();
+
+      // 点选「第一首」后复选框立即刷新（旧实现复选框选中态不更新）
+      await tester.tap(find.text('第一首'));
+      await tester.pumpAndSettle();
+      expect(controller.selectedIds, <String>{'song:hashFirst'});
+      expect(find.text('1 项已选'), findsWidgets);
+      var checked = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .where((c) => c.value == true)
+          .length;
+      expect(checked, 1);
+
+      // 全选 / 取消全选实时生效
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(controller.selectedIds.length, 2);
+      expect(find.text('取消全选'), findsOneWidget);
+      checked = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .where((c) => c.value == true)
+          .length;
+      expect(checked, 2);
+
+      await tester.tap(find.text('取消全选'));
+      await tester.pumpAndSettle();
+      expect(controller.selectedIds, isEmpty);
+
+      // 只删选中的「第一首」，同为 id='0' 的「第二首」保留在列表和存储里
+      await tester.tap(find.text('第一首'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await tester.pumpAndSettle();
+      expect(find.text('确定要删除选中的 1 个项目吗？'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, '删除'));
+      await tester.pumpAndSettle();
+
+      expect(controller.songHistory.length, 1);
+      expect(controller.songHistory.first.name, '第二首');
+      final stored = service.getSongs();
+      expect(stored.length, 1);
+      expect(stored.first.hash, 'hashSecond');
+    });
+
+    test('按日分组排序、相对时间与双单位时长格式化正确', () {
+      final now = DateTime(2026, 5, 20, 12, 0);
+      SongPlayHistory song(String id, DateTime time) => SongPlayHistory(
+        id: id,
+        name: '歌$id',
+        cover: '',
+        playTime: time.millisecondsSinceEpoch,
+        hash: 'h$id',
+        author: '作者',
+      );
+      final songs = [
+        song('older', DateTime(2026, 5, 10, 8)),
+        song('yesterday', DateTime(2026, 5, 19, 22)),
+        song('today2', DateTime(2026, 5, 20, 11, 50)),
+        song('today1', DateTime(2026, 5, 20, 9)),
+      ];
+
+      final groups = groupSongHistoryByDay(songs, now: now);
+      expect(groups.map((g) => g.label).toList(), ['今天', '昨天', '2026-05-10']);
+      expect(groups.first.items.map((s) => s.id).toList(), [
+        'today2',
+        'today1',
+      ]);
+
+      expect(
+        formatHistoryRelativeTime(now.millisecondsSinceEpoch - 30000, now: now),
+        '刚刚',
+      );
+      expect(
+        formatHistoryRelativeTime(
+          now.millisecondsSinceEpoch - 5 * 60000,
+          now: now,
+        ),
+        '5分钟前',
+      );
+      expect(
+        formatHistoryRelativeTime(
+          now.millisecondsSinceEpoch - 3 * 3600000,
+          now: now,
+        ),
+        '3小时前',
+      );
+      expect(
+        formatHistoryRelativeTime(
+          now.millisecondsSinceEpoch - 2 * 86400000,
+          now: now,
+        ),
+        '2天前',
+      );
+      expect(formatHistoryDuration(269000), '4:29');
+      expect(formatHistoryDuration(269), '4:29');
+    });
+
+    testWidgets('320/360 窄屏与横屏矮屏在列表和编辑模式下均无溢出', (WidgetTester tester) async {
+      final service = PlayHistoryService();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (var i = 0; i < 12; i++) {
+        await service.addSong(
+          SongPlayHistory(
+            id: '$i',
+            name: '很长的歌曲名称用来测试省略号不溢出的情况第$i首',
+            cover: '',
+            playTime: now - i * 3600000,
+            hash: 'h_overflow_$i',
+            author: '很长的歌手名字组合测试$i',
+            timelen: 200000,
+          ),
+        );
+      }
+      await service.addPlaylist(
+        PlaylistPlayHistory(
+          id: 'pl_overflow',
+          name: '测试歌单名称很长很长的情况',
+          cover: '',
+          playTime: now,
+          songCount: 88,
+        ),
+      );
+      await service.addAlbum(
+        AlbumPlayHistory(
+          id: 'al_overflow',
+          name: '专辑名称也很长很长的情况',
+          cover: '',
+          playTime: now,
+          singerName: '歌手名字',
+          songCount: 10,
+        ),
+      );
+      controller.loadHistory();
+
+      final overflow = <String>[];
+      final origError = FlutterError.onError;
+      FlutterError.onError = (details) {
+        overflow.add(details.exception.toString());
+        origError?.call(details);
+      };
+      addTearDown(() => FlutterError.onError = origError);
+      addTearDown(tester.view.reset);
+
+      for (final size in [
+        const Size(320, 740),
+        const Size(360, 800),
+        const Size(700, 380),
+        const Size(1280, 800),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          GetMaterialApp(
+            theme: size.height < 500 ? ThemeData.dark() : ThemeData.light(),
+            home: const RecentlyPage(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        for (final label in ['歌曲', '歌单', '专辑']) {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: '$size $label');
+        }
+
+        await tester.tap(find.text('歌曲'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.edit_outlined));
+        await tester.pumpAndSettle();
+        expect(find.text('全选'), findsOneWidget);
+
+        await tester.tap(find.textContaining('很长的歌曲名称').first);
+        await tester.pumpAndSettle();
+        expect(controller.selectedIds.length, 1);
+
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        overflow.where((m) => m.contains('overflowed')).toList(),
+        isEmpty,
+        reason: overflow.join('\n'),
+      );
+    });
   });
 }
