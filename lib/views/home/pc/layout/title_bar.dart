@@ -9,11 +9,18 @@ final searchFieldColor = Color(0xFF1E1E1E);
 class TitleSearchField extends StatefulWidget {
   final String hintText;
   final String? initialKeyword;
+  final double width;
+
+  /// 自定义提交回调（如搜索页内原地搜索，不再重复 push 路由）；
+  /// 为空时保持默认跳转 `/search` 行为。
+  final ValueChanged<String>? onSubmitted;
 
   const TitleSearchField({
     super.key,
     required this.hintText,
     this.initialKeyword = '',
+    this.width = 260,
+    this.onSubmitted,
   });
 
   @override
@@ -50,8 +57,20 @@ class _TitleSearchFieldState extends State<TitleSearchField> {
   }
 
   @override
+  void didUpdateWidget(covariant TitleSearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.initialKeyword;
+    if (next != null &&
+        next != oldWidget.initialKeyword &&
+        next != textController.text) {
+      textController.text = next;
+    }
+  }
+
+  @override
   void dispose() {
     textController.removeListener(displayCancelOrNot);
+    textController.dispose();
     focusNode.dispose();
     super.dispose();
   }
@@ -62,24 +81,26 @@ class _TitleSearchFieldState extends State<TitleSearchField> {
 
     return Center(
       child: SizedBox(
-        width: 260,
+        width: widget.width,
         height: 40,
         child: TextField(
           controller: textController,
           focusNode: focusNode,
           style: TextStyle(fontSize: 14),
           onSubmitted: (value) {
-            if (value.trim().isNotEmpty) {
-              controller.navigateTo('/search', {'initialKeyword': value.trim()});
-              // Get.to(() => SearchPage(initialKeyword: value.trim()));
+            final keyword = value.trim();
+            if (keyword.isEmpty) return;
+            focusNode.unfocus();
+            final custom = widget.onSubmitted;
+            if (custom != null) {
+              custom(keyword);
+            } else {
+              controller.navigateTo('/search', {'initialKeyword': keyword});
             }
           },
 
           decoration: InputDecoration(
-            hint: Text(
-              hintText,
-              style: TextStyle(fontSize: 14),
-            ),
+            hint: Text(hintText, style: TextStyle(fontSize: 14)),
 
             contentPadding: EdgeInsets.all(0),
             prefixIcon: Icon(Icons.search),
@@ -114,6 +135,7 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
   final double height;
   final String? title;
   final Widget? searchField;
+
   /// 右侧自定义操作按钮列表
   final List<Widget>? actions;
   final displayCancelNotifier = ValueNotifier(false);
@@ -145,7 +167,9 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
             padding: EdgeInsets.only(top: paddingTop),
             width: constraints.maxWidth,
             decoration: BoxDecoration(
-              color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.7),
+              color: Theme.of(
+                context,
+              ).scaffoldBackgroundColor.withValues(alpha: 0.7),
               border: Border(
                 bottom: BorderSide(
                   color: Colors.white.withValues(alpha: 0.15),
@@ -157,22 +181,26 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
               child: Row(
                 children: [
                   SizedBox(width: 10),
-                  Obx(() => controller.canBack.value && !isMobile ?
-                      IconButton(onPressed: controller.goBack, icon: Icon(Icons.arrow_back))
-                    : SizedBox.shrink()
+                  Obx(
+                    () => controller.canBack.value && !isMobile
+                        ? IconButton(
+                            onPressed: controller.goBack,
+                            icon: Icon(Icons.arrow_back),
+                          )
+                        : SizedBox.shrink(),
                   ),
                   // 标题区域
                   if (title != null)
-                    Expanded(child: Text(
-                      title!,
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
+                    Expanded(
+                      child: Text(
+                        title!,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.bold),
                       ),
-                    )),
+                    ),
                   // 搜索框
                   if (searchField != null)
-                  Expanded(child:
-                    SizedBox(child: searchField)),
+                    Expanded(child: SizedBox(child: searchField)),
                   // 占位或actions
                   if (actions != null && actions!.isNotEmpty) ...[
                     Spacer(),

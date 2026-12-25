@@ -20,7 +20,6 @@ class LocalRouter extends GetWidget<LocalRouterController> with RouteAware {
       ),
     );
   }
-
 }
 
 class LocalRouterController extends GetxController {
@@ -40,20 +39,20 @@ class LocalRouterController extends GetxController {
   }
 
   bool navigateTo(String name, [dynamic arguments]) {
-    if (name == _currentRoute.value) return false;
-    if (_routeMap.value.containsKey(name) && currentPage != null) {
-      _currentRoute.value = name;
-      _navigatorKey.currentState?.push(
-        MaterialPageRoute(
-          builder: currentPage!,
-          settings: RouteSettings(name: name, arguments: arguments),
-        ),
-      );
-      openRouteList.add(name);
-      canBack.value = _navigatorKey.currentState?.canPop() ?? false;
-      return true;
-    }
-    return false;
+    final builder = _routeMap.value[name];
+    if (builder == null) return false;
+    // 同一路由携带新参数（如在搜索页输入新关键词）仍需允许跳转
+    if (name == _currentRoute.value && arguments == null) return false;
+    _currentRoute.value = name;
+    _navigatorKey.currentState?.push(
+      MaterialPageRoute(
+        builder: builder,
+        settings: RouteSettings(name: name, arguments: arguments),
+      ),
+    );
+    openRouteList.add(name);
+    canBack.value = _navigatorKey.currentState?.canPop() ?? true;
+    return true;
   }
 
   void goBack() {

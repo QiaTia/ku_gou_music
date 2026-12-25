@@ -40,7 +40,12 @@ Future<RecommendResponse> getTopCart([int id = 1]) async {
       encryptType: 'android',
       method: 'POST',
       data: dataMap,
-      params: {'card_id': 1, 'fakem': fakem, 'area_code': 1, 'platform': 'ios'},
+      params: {
+        'card_id': id,
+        'fakem': fakem,
+        'area_code': 1,
+        'platform': 'ios',
+      },
     ),
   );
   final response = RecommendResponse.fromJson(res.body?['data']);

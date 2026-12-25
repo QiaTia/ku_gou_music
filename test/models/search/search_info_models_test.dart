@@ -140,7 +140,8 @@ void main() {
         'FansNum': 25615021,
         'UserId': 0,
         'IsReal': 1,
-        'FirstFrameImage': 'http://singerimg.kugou.com/uploadpic/softhead/{size}/xxx.jpg',
+        'FirstFrameImage':
+            'http://singerimg.kugou.com/uploadpic/softhead/{size}/xxx.jpg',
       };
 
       final info = SearchAuthorInfo.fromJson(json);
@@ -220,20 +221,23 @@ void main() {
       expect(info.mvHashMark, '1080P');
       expect(info.singerId, [3520]);
       expect(info.singers, hasLength(1));
-      // 封面拼接（含 {size} 占位符）
-      expect(info.coverUrl, 'https://imge.kugou.com/mvpic/{size}/20200620174316264397.jpg');
+      // 封面拼接 mvhdpic 日期目录（含 {size} 占位符）
+      expect(
+        info.coverUrl,
+        'https://imge.kugou.com/mvhdpic/{size}/20200620/20200620174316264397.jpg',
+      );
       // 时长格式化与高亮清理
       expect(info.durationLabel, '5:17');
       expect(info.displayMvName, '晴天');
       expect(info.displaySingerName, '周杰伦');
     });
 
-    test('coverUrl 无 Pic 时回退 ThumbGif', () {
+    test('coverUrl 无有效 Pic 时回退 ThumbGif 并升级为 https', () {
       final info = SearchMvInfo.fromJson({
         'ThumbGif': 'http://musiclibpicbssdl.cloud.kugou.com/xxx.gif',
       });
 
-      expect(info.coverUrl, 'http://musiclibpicbssdl.cloud.kugou.com/xxx.gif');
+      expect(info.coverUrl, 'https://musiclibpicbssdl.cloud.kugou.com/xxx.gif');
     });
 
     test('fromJson 缺失字段使用默认值', () {

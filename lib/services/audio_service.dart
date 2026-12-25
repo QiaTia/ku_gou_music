@@ -25,9 +25,27 @@ class AudioService extends GetxService {
   // 1. 逻辑歌单：只存歌曲的元数据（ID、歌名等），不存 URL
   final RxList<SongItemStruct> songList = <SongItemStruct>[].obs;
   List<AudioSource> playlist = [];
-  // 2. 记录已加载的索引
-  final Set<int> _loadedIndices = {};
+  // 2. 记录已加载的歌曲 hash（按 hash 记录，插入歌曲导致索引偏移时依然准确）
+  final Set<String> _loadedHashes = {};
   bool isLoadingIndices = false;
+
+  /// 正在进行的预加载任务（按歌曲 hash 去重，不同歌曲之间不再互斥阻塞）
+  final Map<String, Future<void>> _inflightPrefetches = {};
+
+  /// 播放器序列变更串行锁，避免并发预加载交叉执行 remove/insert 导致错位
+  Future<void> _playerSeqLock = Future.value();
+
+  Future<T> _withPlayerLock<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _playerSeqLock = _playerSeqLock.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   /// 播放列表代数计数器：每次 setPlaylist 自增，
   /// 用于让旧的后台预加载任务自动失效，避免污染新播放列表
@@ -85,6 +103,7 @@ class AudioService extends GetxService {
   /// 将设置页「声音」分组接入播放链路：
   /// 启动时应用一次，之后监听设置变化实时生效（音质变化会重载当前歌曲）
   void _syncSoundSettings() {
+    if (!Get.isRegistered<SettingsController>()) return;
     final settings = Get.find<SettingsController>();
     _lastQualitySetting = settings.values['quality'] ?? '128';
     _applyQualitySetting(_lastQualitySetting);
@@ -229,7 +248,7 @@ class AudioService extends GetxService {
         }
         var nextIndex = index + 1;
         if (nextIndex >= 0 && nextIndex < songList.length) {
-          _prefetchSong(songList[nextIndex], nextIndex);
+          unawaited(_prefetchSong(songList[nextIndex]));
         }
         // 后台预缓存接下来的歌曲
         _prefetchCacheForUpcoming();
@@ -257,32 +276,31 @@ class AudioService extends GetxService {
   Future<void> setPlaylist(List<SongItemStruct> songs, {int index = 0}) async {
     // 使旧的后台预加载任务失效，避免它们用旧索引污染新播放列表
     _playlistGeneration++;
-    // 等待正在进行中的预加载完成（最多等 5 秒），
-    // 否则新的 _prefetchSong 会被 isLoadingIndices 拦截，导致歌曲加载不出来
-    int waitCount = 0;
-    while (isLoadingIndices && waitCount < 100) {
-      await Future.delayed(const Duration(milliseconds: 50));
-      waitCount++;
-    }
+    // 递增代数已使旧预加载结果失效，无需阻塞等待旧任务完成
+    _inflightPrefetches.clear();
+    isLoadingIndices = false;
     songList.clear();
     playlist.clear();
     songList.assignAll(songs);
-    _loadedIndices.clear();
-    playlist = List.generate(songs.length, (i) => _generateSilenceSource(songs[i]));
+    _loadedHashes.clear();
+    playlist = List.generate(
+      songs.length,
+      (i) => _generateSilenceSource(songs[i]),
+    );
     // 💡 核心 2：使用新版 API 绑定列表
     if (songs.isNotEmpty) {
-      await _prefetchSong(songs[index], index);
-      await player.setAudioSources(
-        playlist,
-        // preload: false,
-        initialIndex: index,
-        initialPosition: Duration.zero,
-        // useLazyPreparation: true,                    // Load each item just in time
-        shuffleOrder: DefaultShuffleOrder()
-      );
       currentSong.value = songs[index];
       currentIndex.value = index;
-      await player.seek(Duration.zero, index: index);
+      await _prefetchSong(songs[index]);
+      await _withPlayerLock(() async {
+        await player.setAudioSources(
+          playlist,
+          initialIndex: index,
+          initialPosition: Duration.zero,
+          shuffleOrder: DefaultShuffleOrder(),
+        );
+        await player.seek(Duration.zero, index: index);
+      });
     }
   }
 
@@ -343,10 +361,12 @@ class AudioService extends GetxService {
     // 若该歌曲（按 hash 判定）已在列表中，直接返回，避免重复入队
     if (songList.any((s) => s.hash == song.hash)) return;
     // songList 与 playlist 必须保持等长，索引 i 才能稳定映射到 songList[i]
+    final insertIndex = songList.length;
     songList.add(song);
     playlist.add(_generateSilenceSource(song));
-    // 仅为新条目预加载播放地址；等到用户真切到这首时若未加载会再重试
-    await _prefetchSong(song, songList.length - 1);
+    unawaited(_syncPlaceholderToPlayer(insertIndex, song));
+    // 队列立即更新，播放地址后台预加载，避免点击后长时间无反馈
+    unawaited(_prefetchSong(song));
   }
 
   /// 将歌曲追加到播放列表并立即切换播放该歌曲。
@@ -357,14 +377,6 @@ class AudioService extends GetxService {
   /// 返回 true 表示已成功获取播放资源并开始播放；
   /// 返回 false 表示未能获取资源（如 VIP 无权限 / 无版权）。
   Future<bool> addAndPlay(SongItemStruct song) async {
-    // 等可能正在进行的预加载结束，否则本次预加载会被 isLoadingIndices 拦截，
-    // 导致刚入队的歌曲拿不到资源而误报失败
-    int waitCount = 0;
-    while (isLoadingIndices && waitCount < 100) {
-      await Future.delayed(const Duration(milliseconds: 50));
-      waitCount++;
-    }
-
     final existingIndex = songList.indexWhere((s) => s.hash == song.hash);
     if (existingIndex >= 0) {
       return playSongAtIndex(existingIndex);
@@ -377,31 +389,46 @@ class AudioService extends GetxService {
 
   /// 插入歌曲到下一首播放（当前播放歌曲之后）
   Future<void> insertNext(SongItemStruct song) async {
-    final insertIndex = currentIndex.value + 1;
+    final insertIndex = (currentIndex.value + 1).clamp(0, songList.length);
     songList.insert(insertIndex, song);
     playlist.insert(insertIndex, _generateSilenceSource(song));
-    // 偏移插入位置之后的已加载索引
-    final shifted = _loadedIndices.where((i) => i >= insertIndex).toList();
-    for (final i in shifted) {
-      _loadedIndices.remove(i);
-      _loadedIndices.add(i + 1);
-    }
-    // 预加载并插入播放器
-    await _prefetchSong(song, insertIndex);
+    unawaited(_syncPlaceholderToPlayer(insertIndex, song));
+    // 队列立即生效，播放地址后台预加载
+    unawaited(_prefetchSong(song));
   }
 
   /// 播放指定索引的歌曲
   /// 返回 true 表示歌曲资源已成功加载并尝试播放；
   /// 返回 false 表示未能获取到歌曲资源（如 VIP 无权限/无版权）或播放出错
   Future<bool> playSongAtIndex(int index) async {
-    if (index < 0 || index >= playlist.length) return false;
-    await _prefetchSong(songList[index], index);
+    if (index < 0 || index >= songList.length) return false;
+    final targetSong = songList[index];
+    // 先同步当前歌曲与索引，底部栏立即响应点击，网络取址在后台进行
+    currentSong.value = targetSong;
+    currentIndex.value = index;
+    await _prefetchSong(targetSong);
     // 预加载后仍不在已加载集合中，说明资源获取失败
-    if (!_loadedIndices.contains(index)) {
+    if (!_loadedHashes.contains(targetSong.hash)) {
       return false;
     }
     try {
-      await player.seek(Duration.zero, index: index);
+      await _withPlayerLock(() async {
+        final targetIndex = songList.indexWhere(
+          (s) => s.hash == targetSong.hash,
+        );
+        if (targetIndex < 0) return;
+        currentIndex.value = targetIndex;
+        if (player.sequence.length != playlist.length) {
+          await player.setAudioSources(
+            playlist,
+            initialIndex: targetIndex,
+            initialPosition: Duration.zero,
+            shuffleOrder: DefaultShuffleOrder(),
+          );
+        } else {
+          await player.seek(Duration.zero, index: targetIndex);
+        }
+      });
       await player.play();
       return true;
     } catch (e) {
@@ -411,10 +438,18 @@ class AudioService extends GetxService {
   }
 
   Future<void> clearPlaylist() async {
-    await player.stop();
+    // 递增代数，避免清空后仍在进行的预加载回调把旧歌曲重新插回播放器
+    _playlistGeneration++;
     playlist.clear();
-    _loadedIndices.clear();
+    _loadedHashes.clear();
+    _inflightPrefetches.clear();
+    isLoadingIndices = false;
+    songList.clear();
     currentSong.value = null;
+    currentIndex.value = 0;
+    position.value = Duration.zero;
+    duration.value = Duration.zero;
+    await player.stop();
   }
 
   /// 获取歌曲播放URL，带试听回退：
@@ -422,7 +457,8 @@ class AudioService extends GetxService {
   /// 自动回退到试听片段（freePart=1）重试。
   /// 返回 (url列表, 响度数据)——响度数据用于「平衡音频响度」设置。
   Future<(List<dynamic>, Map<String, dynamic>?)> _fetchPlayUrls(
-      String hash) async {
+    String hash,
+  ) async {
     lastUrlError = null;
     final quality = viperEffectQuality.value.isNotEmpty
         ? viperEffectQuality.value
@@ -441,16 +477,14 @@ class AudioService extends GetxService {
 
     // 未拿到 URL，打印响应便于排查
     final primaryCode = res.body?['error_code'];
-    print('⚠️ 获取播放URL为空 (hash=$hash, freePart=$primaryFreePart)，响应: ${res.body}'.tr);
+    print(
+      '⚠️ 获取播放URL为空 (hash=$hash, freePart=$primaryFreePart)，响应: ${res.body}'.tr,
+    );
 
     // 回退到试听片段重试
     int? fallbackCode;
     if (primaryFreePart != 1) {
-      res = await getMusicUrls(
-        hash: hash,
-        quality: quality,
-        freePart: 1,
-      );
+      res = await getMusicUrls(hash: hash, quality: quality, freePart: 1);
       urls = res.body?['url'];
       if (urls is List && urls.isNotEmpty) {
         print('✅ 已回退到试听片段播放'.tr);
@@ -477,16 +511,44 @@ class AudioService extends GetxService {
     return '无法获取歌曲资源，可能为 VIP 歌曲或暂无版权'.tr;
   }
 
-  /// 核心方法：预加载歌曲URL，优先使用缓存
-  Future<void> _prefetchSong(SongItemStruct song, int i) async {
-    if (_loadedIndices.contains(i) || isLoadingIndices) {
+  Future<void> _syncPlaceholderToPlayer(int index, SongItemStruct song) async {
+    try {
+      await _withPlayerLock(() async {
+        // 播放器已有列表时同步插入占位符，保持与逻辑列表等长
+        if (player.sequence.isNotEmpty &&
+            player.sequence.length == songList.length - 1) {
+          await player.insertAudioSource(index, _generateSilenceSource(song));
+        }
+      });
+    } catch (_) {}
+  }
+
+  /// 核心方法：预加载歌曲URL（按歌曲 hash 并发去重，同一首歌共享 Future）
+  Future<void> _prefetchSong(SongItemStruct song) {
+    if (_loadedHashes.contains(song.hash)) return Future.value();
+    final inflight = _inflightPrefetches[song.hash];
+    if (inflight != null) return inflight;
+
+    isLoadingIndices = true;
+    late final Future<void> task;
+    task = _doPrefetchSong(song).whenComplete(() {
+      if (identical(_inflightPrefetches[song.hash], task)) {
+        _inflightPrefetches.remove(song.hash);
+      }
+      isLoadingIndices = _inflightPrefetches.isNotEmpty;
+    });
+    _inflightPrefetches[song.hash] = task;
+    return task;
+  }
+
+  Future<void> _doPrefetchSong(SongItemStruct song) async {
+    if (_loadedHashes.contains(song.hash) ||
+        !songList.any((s) => s.hash == song.hash)) {
       return;
     }
     // 记录开始时的播放列表代数，用于检测预加载过程中播放列表是否已切换
     final generation = _playlistGeneration;
     try {
-      isLoadingIndices = true;
-
       // 蝰蛇音效流不读写本地缓存（缓存的是普通音质文件，会产生无效音效）
       final canUseLocalCache = viperEffectQuality.value.isEmpty;
 
@@ -525,20 +587,23 @@ class AudioService extends GetxService {
 
         // ===== 后台缓存下载（不阻塞播放；蝰蛇音效不落盘） =====
         if (canUseLocalCache) {
-          _cacheService.cacheFromUrl(
-            hash: song.hash,
-            cdnUrl: urls[0],
-            quality: preferredQuality.value,
-            songName: song.name,
-            author: song.author,
-          ).then((path) {
-            if (path != null) {
-              print('💾 后台缓存完成: ${song.name} -> $path'.tr);
-            }
-          }).catchError((e) {
-            // 静默处理，不影响播放
-            print('⚠️ 后台缓存失败: $e'.tr);
-          });
+          _cacheService
+              .cacheFromUrl(
+                hash: song.hash,
+                cdnUrl: urls[0],
+                quality: preferredQuality.value,
+                songName: song.name,
+                author: song.author,
+              )
+              .then((path) {
+                if (path != null) {
+                  print('💾 后台缓存完成: ${song.name} -> $path'.tr);
+                }
+              })
+              .catchError((e) {
+                // 静默处理，不影响播放
+                print('⚠️ 后台缓存失败: $e'.tr);
+              });
         }
       }
 
@@ -547,28 +612,37 @@ class AudioService extends GetxService {
       if (generation != _playlistGeneration) {
         return;
       }
-      // 索引越界保护
-      if (i < 0 || i >= playlist.length) {
-        return;
-      }
+      await _withPlayerLock(() async {
+        // 网络请求期间列表可能插入/删除，重新定位当前索引
+        final i = songList.indexWhere((s) => s.hash == song.hash);
+        if (i < 0 || i >= playlist.length) {
+          return;
+        }
 
-      playlist[i] = AudioSource.uri(
-        audioUri,
-        tag: MediaItem(
-          id: song.hash,
-          // album: song,
-          title: song.name,
-          artist: song.author,
-          artUri: Uri.parse(song.cover), // 锁屏封面图
-        ),
-      );
-      _loadedIndices.add(i);
-      await player.insertAudioSource(i, playlist[i]);
+        final resolvedUri = audioUri;
+        if (resolvedUri == null) return;
+        playlist[i] = AudioSource.uri(
+          resolvedUri,
+          tag: MediaItem(
+            id: song.hash,
+            title: song.name,
+            artist: song.author,
+            artUri: song.cover.startsWith('http')
+                ? Uri.tryParse(song.cover)
+                : null, // 锁屏封面图（仅使用完整 http(s) 地址，避免空地址异常）
+          ),
+        );
+        // 播放器序列与逻辑列表等长时原位替换占位符，否则交由下次播放前整体同步
+        final playerLen = player.sequence.length;
+        if (playerLen == playlist.length && i < playerLen) {
+          await player.removeAudioSourceAt(i);
+          await player.insertAudioSource(i, playlist[i]);
+        }
+        _loadedHashes.add(song.hash);
+      });
     } catch (e) {
       print(e);
       print("⚠️ 预加载第 ${song.hash} 首歌失败，等用户真切到那首时再重试".tr);
-    } finally {
-      isLoadingIndices = false;
     }
   }
 
@@ -614,7 +688,7 @@ class AudioService extends GetxService {
   /// 生成一个极短的静音 AudioSource 作为占位符
   /// (使用 Base64 编码的 1秒静音 WAV，避免依赖本地文件)
   AudioSource _generateSilenceSource(SongItemStruct song) {
-   // 1秒静音 WAV 的 Base64
+    // 1秒静音 WAV 的 Base64
     const String silentWavBase64 =
         "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 
@@ -625,7 +699,7 @@ class AudioService extends GetxService {
         id: song.hash,
         title: song.name,
         artist: song.author,
-        artUri: Uri.parse(song.cover),
+        artUri: song.cover.startsWith('http') ? Uri.tryParse(song.cover) : null,
         // 如果有其他字段如 album, duration 也可以在这里填上
       ),
     );

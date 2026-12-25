@@ -3,118 +3,52 @@ import 'package:get/get.dart';
 import 'package:ku_gou_music/store/user.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
 
-final dividerColor = Color(0xFFE5E5E5);
-final iconColor = Color(0xFFA0A0A0);
-
 class Sidebar extends StatelessWidget {
-  final ScrollController _scrollController = ScrollController();
-  Sidebar({super.key});
+  const Sidebar({super.key});
 
-  Widget sidebarItem({
-    required BuildContext context,
-    required String label,
-    required Widget leading,
-    required String content,
-    bool isSelected = false,
-    Widget? trailing,
-    EdgeInsetsGeometry? contentPadding,
-    void Function()? onTap,
-  }) {
-    final primary = Theme.of(context).colorScheme.primary;
-    final color = isSelected ? primary : iconColor;
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 10),
-      child: Material(
-        color: isSelected ? primary.withValues(alpha: 0.08) : Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        child: ListTile(
-          leading: IconTheme.merge(
-            data: IconThemeData(color: color, size: 30),
-            child: leading,
-          ),
-          title: Text(
-            content,
-            style: TextStyle(
-              fontSize: 15,
-              overflow: TextOverflow.ellipsis,
-              color: isSelected ? primary : null,
-              fontWeight: isSelected ? FontWeight.w600 : null,
-            ),
-          ),
-          contentPadding: contentPadding,
-          visualDensity: const VisualDensity(horizontal: 0, vertical: -3.65),
-          trailing: trailing,
-          onTap: onTap,
-        ),
-      ),
-    );
-  }
+  static const double width = 200;
 
   @override
   Widget build(BuildContext context) {
-    final bgColor = Theme.of(context).primaryColor.withAlpha(20);
-    final LocalRouterController routerController = Get.find();
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
+    final routerController = Get.find<LocalRouterController>();
 
-    final List<SidebarItemStruct> menuList = [
-      SidebarItemStruct(
-        label: 'home',
-        content: '首页'.tr.tr,
-        leading: Icon(Icons.home, size: 30),
+    final bgColor = Color.alphaBlend(
+      primary.withValues(alpha: isDark ? 0.05 : 0.03),
+      theme.colorScheme.surface,
+    );
+
+    final mainItems = <_SidebarEntryData>[
+      _SidebarEntryData(
+        label: '首页',
+        icon: Icons.home_outlined,
+        activeIcon: Icons.home_rounded,
         route: '/home',
-        onTap: () {
-          routerController.navigateTo('/home');
-        },
+        onTap: () => routerController.navigateTo('/home'),
       ),
-      // Divider
-      SidebarItemStruct(
-        label: 'divider_line',
-        child: Padding(
-          padding: EdgeInsetsGeometry.symmetric(vertical: 10),
-          child: Divider(
-            thickness: 0.5,
-            height: 1,
-            indent: 20,
-            endIndent: 20,
-            color: dividerColor,
-          ),
-        ),
-      ),
-      SidebarItemStruct(
-        label: 'discover',
-        content: '发现'.tr.tr,
-        leading: Icon(Icons.explore, size: 30),
+      _SidebarEntryData(
+        label: '发现',
+        icon: Icons.explore_outlined,
+        activeIcon: Icons.explore_rounded,
         route: '/discover',
-        onTap: () {
-          routerController.navigateTo('/discover');
-        },
+        onTap: () => routerController.navigateTo('/discover'),
       ),
-      SidebarItemStruct(
-        label: 'recently',
-        content: '最近播放'.tr.tr,
-        leading: Icon(Icons.history, size: 30),
+      _SidebarEntryData(
+        label: '最近播放',
+        icon: Icons.history_outlined,
+        activeIcon: Icons.history_rounded,
         route: '/recently',
-        onTap: () {
-          routerController.navigateTo('/recently');
-        },
+        onTap: () => routerController.navigateTo('/recently'),
       ),
-      // Divider2
-      SidebarItemStruct(
-        label: 'divider_line_2',
-        child: Padding(
-          padding: EdgeInsetsGeometry.symmetric(vertical: 10),
-          child: Divider(
-            thickness: 0.5,
-            height: 1,
-            indent: 20,
-            endIndent: 20,
-            color: dividerColor,
-          ),
-        ),
-      ),
-      SidebarItemStruct(
-        label: 'playlists',
-        content: '我的'.tr.tr,
-        leading: Icon(Icons.playlist_play, size: 30),
+    ];
+
+    final libraryItems = <_SidebarEntryData>[
+      _SidebarEntryData(
+        label: '我的',
+        icon: Icons.library_music_outlined,
+        activeIcon: Icons.library_music_rounded,
         route: '/my',
         onTap: () {
           if (userInstance.token.isEmpty) {
@@ -127,62 +61,118 @@ class Sidebar extends StatelessWidget {
     ];
 
     return Container(
-      color: bgColor,
-      width: 188,
+      width: width,
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(
+          right: BorderSide(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.07),
+            width: 1,
+          ),
+        ),
+      ),
       child: Column(
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            // onPanStart: (details) => windowManager.startDragging(),
-            // onDoubleTap: () async => await windowManager.isMaximized()
-            //     ? windowManager.unmaximize()
-            //     : windowManager.maximize(),
-            child: SizedBox(
-              height: 75,
-              child: Center(
-                child: Text(
-                  'Music',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 20,
-                    // color: highlightTextColor,
+          // 品牌头部：渐变图标徽标 + 品牌名
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 22, 16, 18),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        primary,
+                        Color.lerp(primary, Colors.black, 0.22) ?? primary,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(11),
+                    boxShadow: [
+                      BoxShadow(
+                        color: primary.withValues(alpha: 0.28),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.music_note_rounded,
+                    size: 21,
+                    color: Colors.white,
                   ),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Text(
+                  'Music',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 19,
+                    letterSpacing: 0.3,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+              ],
             ),
           ),
-
           Expanded(
-            child: Scrollbar(
-              thickness: 5,
-              controller: _scrollController,
-              child: CustomScrollView(
-                primary: false,
-                controller: _scrollController,
-                scrollBehavior: ScrollConfiguration.of(
-                  context,
-                ).copyWith(scrollbars: false),
-                slivers: [
-                  Obx(() {
-                    final currentRoute = routerController.currentRoute;
-                    return SliverList(
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final it = menuList[index];
-                        if (it.child != null) return it.child;
-                        final isSelected =
-                            it.route != null && it.route == currentRoute;
-                        return sidebarItem(
-                          context: context,
-                          label: it.label,
-                          leading: it.leading ?? SizedBox.shrink(),
-                          content: it.content ?? '',
-                          isSelected: isSelected,
-                          onTap: it.onTap,
-                        );
-                      }, childCount: menuList.length),
-                    );
-                  }),
+            child: Obx(() {
+              final currentRoute = routerController.currentRoute;
+              return ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                children: [
+                  for (final item in mainItems)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _SidebarNavTile(
+                        data: item,
+                        selected: item.route == currentRoute,
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                    child: Divider(
+                      height: 1,
+                      thickness: 0.8,
+                      color: theme.colorScheme.onSurface.withValues(
+                        alpha: 0.07,
+                      ),
+                    ),
+                  ),
+                  for (final item in libraryItems)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _SidebarNavTile(
+                        data: item,
+                        selected: item.route == currentRoute,
+                      ),
+                    ),
                 ],
+              );
+            }),
+          ),
+          // 底部快捷设置入口（预留底部播放栏高度，避免被遮挡）
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 92),
+            child: Obx(
+              () => _SidebarNavTile(
+                data: _SidebarEntryData(
+                  label: '设置',
+                  icon: Icons.settings_outlined,
+                  activeIcon: Icons.settings_rounded,
+                  route: '/settings',
+                  onTap: () => routerController.navigateTo('/settings'),
+                ),
+                selected: routerController.currentRoute == '/settings',
               ),
             ),
           ),
@@ -190,84 +180,92 @@ class Sidebar extends StatelessWidget {
       ),
     );
   }
-
-  // Widget playlistItem(BuildContext context, int index) {
-  //   final l10n = AppLocalizations.of(context);
-  //   return ValueListenableBuilder(
-  //     valueListenable: playlistsManager.updateNotifier,
-  //     builder: (context, value, child) {
-  //       final playlist = playlistsManager.getPlaylistByIndex(index);
-  //       return ContextMenuWidget(
-  //         child: sidebarItem(
-  //           label: '_${playlist.name}',
-  //           leading: ValueListenableBuilder(
-  //             valueListenable: playlist.updateNotifier,
-  //             builder: (_, _, _) {
-  //               final displaySong = playlist.getDisplaySong();
-  //               if (displaySong == null) {
-  //                 return CoverArtWidget(size: 30, borderRadius: 3, song: null);
-  //               }
-  //               return ValueListenableBuilder(
-  //                 valueListenable: displaySong.updateNotifier,
-  //                 builder: (_, _, _) {
-  //                   return CoverArtWidget(
-  //                     size: 30,
-  //                     borderRadius: 3,
-  //                     song: displaySong,
-  //                   );
-  //                 },
-  //               );
-  //             },
-  //           ),
-  //           content: index == 0 ? l10n.favorites : playlist.name,
-
-  //           onTap: () {
-  //             panelManager.pushPanel('_${playlist.name}');
-  //           },
-  //         ),
-  //         menuProvider: (_) {
-  //           return Menu(
-  //             children: [
-  //               MenuAction(
-  //                 title: index == 0 ? l10n.favorites : playlist.name,
-  //                 callback: () {},
-  //               ),
-
-  //               if (playlist.isNotFavorite) MenuSeparator(),
-  //               if (playlist.isNotFavorite)
-  //                 MenuAction(
-  //                   title: l10n.delete,
-  //                   image: MenuImage.icon(Icons.delete),
-  //                   callback: () async {
-  //                     if (await showConfirmDialog(context, l10n.delete)) {
-  //                       panelManager.removePlaylistPanel(playlist);
-  //                       playlistsManager.deletePlaylist(playlist);
-  //                     }
-  //                   },
-  //                 ),
-  //             ],
-  //           );
-  //         },
-  //       );
-  //     },
-  //   );
-  // }
 }
 
-/// 侧边栏项结构
-class SidebarItemStruct {
+class _SidebarEntryData {
   final String label;
-  final Widget? leading;
-  final String? content;
-  final Widget? child;
-  final String? route;
-  final VoidCallback? onTap;
-  SidebarItemStruct({
+  final IconData icon;
+  final IconData activeIcon;
+  final String route;
+  final VoidCallback onTap;
+
+  _SidebarEntryData({
     required this.label,
-    this.leading,
-    this.content,
-    this.child,
-    this.route,
-    this.onTap,
+    required this.icon,
+    required this.activeIcon,
+    required this.route,
+    required this.onTap,
   });
+}
+
+class _SidebarNavTile extends StatelessWidget {
+  final _SidebarEntryData data;
+  final bool selected;
+
+  const _SidebarNavTile({required this.data, required this.selected});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final onSurface = theme.colorScheme.onSurface;
+    final isDark = theme.brightness == Brightness.dark;
+    final fg = selected ? primary : onSurface.withValues(alpha: 0.72);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: data.onTap,
+        borderRadius: BorderRadius.circular(10),
+        hoverColor: onSurface.withValues(alpha: 0.05),
+        splashColor: primary.withValues(alpha: 0.08),
+        child: Ink(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            color: selected
+                ? primary.withValues(alpha: isDark ? 0.18 : 0.11)
+                : Colors.transparent,
+          ),
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                // 左侧激活指示条：宽度固定避免文字横向抖动
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  width: 3,
+                  height: selected ? 16 : 0,
+                  decoration: BoxDecoration(
+                    color: primary,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Icon(
+                  selected ? data.activeIcon : data.icon,
+                  size: 20,
+                  color: fg,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    data.label.tr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

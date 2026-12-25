@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:ku_gou_music/api/search/search.dart' as search_api;
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/models/search/search_album_info.dart';
 import 'package:ku_gou_music/models/search/search_author_info.dart';
@@ -8,12 +12,16 @@ import 'package:ku_gou_music/models/search/search_complex_response.dart';
 import 'package:ku_gou_music/models/search/search_mv_info.dart';
 import 'package:ku_gou_music/models/search/search_song_info.dart';
 import 'package:ku_gou_music/utils/utils.dart';
+import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
     show SongItemStruct;
+import 'package:ku_gou_music/views/playlist/playlist.dart'
+    show collectSongToLike;
+import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
 import 'search.controller.dart' as search_ctrl;
 
-const _greyBgColor = Color(0xFFF5F5F5);
+part 'search_widgets.dart';
 
 /// 歌单详情接口 `/pubsongs/v2/get_other_list_file_nofilt` 的 `global_collection_id`
 /// 只接受「全局收藏ID」（gid，形如 `collection_3_2132029040_287_0`）；
@@ -38,199 +46,585 @@ SongItemStruct _searchSongToItem(SearchSongInfo song) {
     author: song.displayArtistName,
     is_hq: song.hqFileHash.isNotEmpty,
     is_sq: song.sqFileHash.isNotEmpty,
+    album: stripHtmlTags(song.albumName),
   );
 }
 
-class SearchPage extends StatelessWidget {
+String _formatCount(int value) {
+  if (value >= 100000000) {
+    return '${(value / 100000000).toStringAsFixed(1)}亿'.tr;
+  }
+  if (value >= 10000) {
+    return '${(value / 10000).toStringAsFixed(1)}万'.tr;
+  }
+  return '$value';
+}
+
+String _formatCountText(String raw) {
+  final parsed = int.tryParse(raw);
+  if (parsed != null) return _formatCount(parsed);
+  return raw;
+}
+
+void _showTipSnackBar(BuildContext context, String message) {
+  final scheme = Theme.of(context).colorScheme;
+  Get.snackbar(
+    '提示'.tr,
+    message,
+    snackPosition: SnackPosition.BOTTOM,
+    duration: const Duration(seconds: 2),
+    backgroundColor: scheme.inverseSurface.withValues(alpha: 0.95),
+    colorText: scheme.onInverseSurface,
+  );
+}
+
+Future<void> _playAllSongs(
+  BuildContext context,
+  List<SearchSongInfo> songs,
+) async {
+  if (songs.isEmpty) return;
+  final music = Get.find<MusicController>();
+  try {
+    await music.loadPlaylistMusic(songs.map(_searchSongToItem).toList());
+    final ok = await music.playSong(0);
+    if (!ok && context.mounted) {
+      _showTipSnackBar(
+        context,
+        music.audioService.lastUrlError ?? '暂时无法播放该歌曲'.tr,
+      );
+    }
+  } catch (_) {
+    if (context.mounted) {
+      _showTipSnackBar(context, '暂时无法播放该歌曲'.tr);
+    }
+  }
+}
+
+class SearchPage extends StatefulWidget {
   final String? initialKeyword;
 
   const SearchPage({super.key, this.initialKeyword});
 
   @override
-  Widget build(BuildContext context) {
-    final controller = Get.put(search_ctrl.SearchController());
+  State<SearchPage> createState() => _SearchPageState();
+}
 
-    // 如果有初始关键词，自动搜索
-    if (initialKeyword != null && initialKeyword!.isNotEmpty) {
-      controller.search(initialKeyword!);
+class _SearchPageState extends State<SearchPage> {
+  late final search_ctrl.SearchController controller =
+      search_ctrl.SearchController();
+
+  @override
+  void initState() {
+    super.initState();
+    // 仅在进入页面时触发一次搜索，避免 build 阶段重复发起请求
+    final keyword = widget.initialKeyword?.trim() ?? '';
+    if (keyword.isNotEmpty) {
+      controller.search(keyword);
     }
+  }
+
+  @override
+  void dispose() {
+    controller.onClose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isNarrow = MediaQuery.sizeOf(context).width < 640;
 
     return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: TitleBar(
-        searchField: TitleSearchField(
-          hintText: '搜索歌曲、歌手、歌单...'.tr,
-          initialKeyword: initialKeyword,
+        actions: const [],
+        searchField: Obx(
+          () => TitleSearchField(
+            hintText: '搜索歌曲、歌手、歌单...'.tr,
+            initialKeyword: controller.keyword.value.isEmpty
+                ? (widget.initialKeyword ?? '')
+                : controller.keyword.value,
+            width: isNarrow ? 220 : 420,
+            onSubmitted: (kw) {
+              FocusManager.instance.primaryFocus?.unfocus();
+              controller.search(kw);
+            },
+          ),
         ),
       ),
       body: Obx(() {
-        if (controller.isLoading.value) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (controller.isFailed.value) {
-          return _buildErrorWidget(controller);
-        }
         if (controller.keyword.value.isEmpty) {
           return _buildEmptyWidget();
         }
-        return _buildTabContent(controller, context);
+        if (controller.isFailed.value) {
+          return _buildErrorWidget();
+        }
+        return _buildTabContent();
       }),
     );
   }
 
-  Widget _buildErrorWidget(search_ctrl.SearchController controller) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-          const SizedBox(height: 12),
-           Text('搜索失败'.tr),
-          TextButton(
-            onPressed: () {
-              final index = controller.selectedTabIndex.value;
-              if (index > 0) {
-                controller.searchByType(search_ctrl.SearchController.tabs[index]['key']!);
-              } else {
-                controller.search(controller.keyword.value);
-              }
-            },
-            child:  Text('重试'.tr),
-          ),
-        ],
-      ),
+  // ==================== 顶栏 Tab ====================
+
+  SliverPersistentHeader _pinnedTabBar() {
+    return SliverPersistentHeader(
+      pinned: true,
+      delegate: _TabBarSliverDelegate(child: _buildTabBar()),
     );
   }
 
-  Widget _buildEmptyWidget() {
-    return  Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.search, size: 64, color: Colors.grey),
-          SizedBox(height: 16),
-          Text('输入关键词开始搜索'.tr, style: TextStyle(color: Colors.grey)),
-        ],
-      ),
-    );
-  }
-
-  /// Tab 栏（不含 Obx，由调用方包裹）
-  Widget _buildTabBar(search_ctrl.SearchController controller) {
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      color: Colors.white,
-      child: ListView.builder(
+  Widget _buildTabBar() {
+    final scheme = Theme.of(context).colorScheme;
+    final tabs = search_ctrl.SearchController.tabs;
+    return SizedBox(
+      height: 48,
+      child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        itemCount: search_ctrl.SearchController.tabs.length,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        itemCount: tabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
         itemBuilder: (context, index) {
-          final isSelected = controller.selectedTabIndex.value == index;
-          final label = search_ctrl.SearchController.tabs[index]['label']!;
-          return GestureDetector(
-            onTap: () => controller.selectTab(index),
-            child: Container(
-              margin: const EdgeInsets.only(right: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? Theme.of(context).colorScheme.primary
-                    : _greyBgColor,
+          final label = tabs[index]['label']!;
+          return Obx(() {
+            final selected = controller.selectedTabIndex.value == index;
+            return Material(
+              color: selected
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
                 borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.black87,
-                  fontSize: 14,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                onTap: () => controller.selectTab(index),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Center(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected
+                            ? scheme.onPrimary
+                            : scheme.onSurface.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          );
+            );
+          });
         },
       ),
     );
   }
 
-  /// 根据当前 Tab 构建内容
-  Widget _buildTabContent(search_ctrl.SearchController controller, BuildContext context) {
+  // ==================== 空态 / 历史 / 错误 ====================
+
+  Widget _buildEmptyWidget() {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final secondary = scheme.onSurface.withValues(alpha: 0.55);
+
     return Obx(() {
-      final index = controller.selectedTabIndex.value;
-      switch (index) {
+      final history = controller.searchHistory;
+      return CustomScrollView(
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 76,
+                        height: 76,
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.search_rounded,
+                          size: 36,
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        '输入关键词开始搜索'.tr,
+                        style: TextStyle(fontSize: 15, color: secondary),
+                      ),
+                      if (history.isNotEmpty) ...[
+                        const SizedBox(height: 36),
+                        Row(
+                          children: [
+                            Text(
+                              '搜索历史'.tr,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                            const Spacer(),
+                            TextButton.icon(
+                              onPressed: controller.clearHistory,
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                size: 17,
+                                color: secondary,
+                              ),
+                              label: Text(
+                                '清空'.tr,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: secondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              for (final item in history)
+                                _HistoryChip(
+                                  label: item,
+                                  onTap: () => controller.search(item),
+                                  onRemove: () =>
+                                      controller.removeHistory(item),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+  }
+
+  Widget _buildErrorWidget() {
+    final scheme = Theme.of(context).colorScheme;
+    return CustomScrollView(
+      slivers: [
+        _pinnedTabBar(),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.cloud_off_rounded,
+                size: 52,
+                color: scheme.onSurface.withValues(alpha: 0.4),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '搜索失败'.tr,
+                style: TextStyle(fontSize: 16, color: scheme.onSurface),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.tonal(
+                onPressed: () {
+                  final index = controller.selectedTabIndex.value;
+                  if (index > 0) {
+                    controller.searchByType(
+                      search_ctrl.SearchController.tabs[index]['key']!,
+                    );
+                  } else {
+                    controller.search(controller.keyword.value);
+                  }
+                },
+                child: Text('重试'.tr),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNoDataSliver(String message) {
+    final scheme = Theme.of(context).colorScheme;
+    return SliverFillRemaining(
+      hasScrollBody: false,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.music_off_rounded,
+              size: 44,
+              color: scheme.onSurface.withValues(alpha: 0.3),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              style: TextStyle(
+                fontSize: 14,
+                color: scheme.onSurface.withValues(alpha: 0.55),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _skeletonSlivers() {
+    final scheme = Theme.of(context).colorScheme;
+    final blockColor = scheme.onSurface.withValues(alpha: 0.06);
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        sliver: SliverList(
+          delegate: SliverChildBuilderDelegate((context, index) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: blockColor,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 160,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: blockColor,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          width: 96,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: blockColor,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }, childCount: 8),
+        ),
+      ),
+    ];
+  }
+
+  // ==================== 分类页框架与分页 ====================
+
+  Widget _buildTabContent() {
+    return Obx(() {
+      switch (controller.selectedTabIndex.value) {
         case 0:
-          return _buildComplexTab(controller, context);
+          return _buildComplexTab();
         case 1:
-          return _buildSongList(controller);
+          return _buildSongTab();
         case 2:
-          return _buildSpecialGrid(controller);
+          return _buildSpecialTab();
         case 3:
-          return _buildAlbumGrid(controller);
+          return _buildAlbumTab();
         case 4:
-          return _buildMvGrid(controller);
+          return _buildMvTab();
         case 5:
-          return _buildAuthorList(controller);
+          return _buildAuthorTab();
         default:
           return const SizedBox.shrink();
       }
     });
   }
 
+  Widget _buildCategoryScaffold({
+    required String type,
+    required List<Widget> Function(BuildContext context) bodySliversBuilder,
+  }) {
+    return Obx(() {
+      final loading =
+          !controller.hasTypeResult(type) ||
+          (controller.isLoading.value && controller.loadedCount(type) == 0);
+      final isEmpty = !loading && controller.loadedCount(type) == 0;
+
+      return NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if ((notification is ScrollUpdateNotification ||
+                  notification is ScrollEndNotification) &&
+              notification.metrics.extentAfter < 300) {
+            controller.loadMore(type);
+          }
+          return false;
+        },
+        child: CustomScrollView(
+          slivers: [
+            _pinnedTabBar(),
+            if (loading) ..._skeletonSlivers(),
+            if (isEmpty) _buildNoDataSliver('暂无结果'.tr),
+            if (!loading && !isEmpty) ...bodySliversBuilder(context),
+            if (!loading && !isEmpty) _paginationFooterSliver(type),
+            SliverToBoxAdapter(
+              child: SizedBox(height: BottomControl.barHeight + 16),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  SliverToBoxAdapter _paginationFooterSliver(String type) {
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: Obx(() {
+            if (controller.isLoadingMore.value) {
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Text('正在加载更多...'.tr),
+                ],
+              );
+            }
+            if (controller.hasMore(type)) {
+              return TextButton(
+                onPressed: () => controller.loadMore(type),
+                child: Text('加载更多'.tr),
+              );
+            }
+            final scheme = Theme.of(context).colorScheme;
+            return Text(
+              '已加载全部'.tr,
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurface.withValues(alpha: 0.45),
+              ),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
+  Widget _gridSectionSliver<T>(
+    List<T> items, {
+    required int minCrossAxisExtent,
+    required int minColumns,
+    required int maxColumns,
+    required double crossSpacing,
+    required double mainAxisSpacing,
+    required double Function(double cellWidth) extentForWidth,
+    required Widget Function(T item) itemBuilder,
+  }) {
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final width = math.max(0.0, constraints.crossAxisExtent - 32);
+        final crossAxisCount = (width / minCrossAxisExtent).floor().clamp(
+          minColumns,
+          maxColumns,
+        );
+        final cellWidth =
+            (width - crossSpacing * (crossAxisCount - 1)) / crossAxisCount;
+        return SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: crossAxisCount,
+              mainAxisSpacing: mainAxisSpacing,
+              crossAxisSpacing: crossSpacing,
+              mainAxisExtent: extentForWidth(cellWidth),
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => itemBuilder(items[index]),
+              childCount: items.length,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   // ==================== 综合 Tab ====================
 
-  Widget _buildComplexTab(search_ctrl.SearchController controller, BuildContext context) {
+  Widget _buildComplexTab() {
     return Obx(() {
       final result = controller.complexResult.value;
       if (result == null) {
         return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          ],
+          slivers: [_pinnedTabBar(), ..._skeletonSlivers()],
         );
       }
 
-      // 从 lists 中按 type 查找各分组
       final songGroup = _findGroup(result, 'song');
-      final specialGroup = _findGroup(result, 'collect'); // 歌单在综合搜索中类型为 collect
+      final albumGroup = _findGroup(result, 'album');
+      final specialGroup = _findGroup(result, 'collect');
       final mvGroup = _findGroup(result, 'mv');
       final authorGroup = _findGroup(result, 'author');
 
+      final hasAny =
+          (songGroup?.songList.isNotEmpty ?? false) ||
+          (albumGroup?.albumList.isNotEmpty ?? false) ||
+          (specialGroup?.collectList.isNotEmpty ?? false) ||
+          (mvGroup?.mvList.isNotEmpty ?? false) ||
+          (authorGroup?.authorList.isNotEmpty ?? false);
+
       return CustomScrollView(
         slivers: [
-          // Tab 栏吸顶
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _TabBarSliverDelegate(
-              child: _buildTabBar(controller),
+          _pinnedTabBar(),
+          if (!hasAny)
+            _buildNoDataSliver('未找到相关搜索结果，换个关键词试试吧'.tr)
+          else ...[
+            if (authorGroup != null && authorGroup.authorList.isNotEmpty)
+              SliverToBoxAdapter(child: _buildAuthorSection(authorGroup)),
+            if (songGroup != null && songGroup.songList.isNotEmpty)
+              SliverToBoxAdapter(child: _buildSongSection(songGroup)),
+            if (albumGroup != null && albumGroup.albumList.isNotEmpty)
+              SliverToBoxAdapter(child: _buildAlbumSection(albumGroup)),
+            if (specialGroup != null && specialGroup.collectList.isNotEmpty)
+              SliverToBoxAdapter(child: _buildSpecialSection(specialGroup)),
+            if (mvGroup != null && mvGroup.mvList.isNotEmpty)
+              SliverToBoxAdapter(child: _buildMvSection(mvGroup)),
+            SliverToBoxAdapter(
+              child: SizedBox(height: BottomControl.barHeight + 24),
             ),
-          ),
-          const SliverToBoxAdapter(child: SizedBox(height: 8)),
-          // 歌手区块
-          if (authorGroup != null && authorGroup.authorList.isNotEmpty)
-            SliverToBoxAdapter(child: _buildAuthorSection(authorGroup, controller)),
-          // 单曲区块
-          if (songGroup != null && songGroup.songList.isNotEmpty)
-            SliverToBoxAdapter(child: _buildSongSection(songGroup, controller)),
-          // 歌单区块
-          if (specialGroup != null && specialGroup.collectList.isNotEmpty)
-            SliverToBoxAdapter(child: _buildSpecialSection(specialGroup, controller, context)),
-          // MV 区块
-          if (mvGroup != null && mvGroup.mvList.isNotEmpty)
-            SliverToBoxAdapter(child: _buildMvSection(mvGroup, controller, context)),
-          const SliverPadding(padding: EdgeInsets.only(bottom: 80)),
+          ],
         ],
       );
     });
   }
 
-  /// 从综合搜索结果中查找指定类型的分组
   SearchComplexGroup? _findGroup(SearchComplexResponse response, String type) {
     try {
       return response.lists.firstWhere((g) => g.type == type);
@@ -239,22 +633,129 @@ class SearchPage extends StatelessWidget {
     }
   }
 
-  // ==================== 歌手区块 ====================
+  Widget _buildSectionHeader(
+    String title,
+    int count,
+    VoidCallback onTapMore, {
+    VoidCallback? onPlayAll,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withValues(alpha: 0.55);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 12, 10),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+          const Spacer(),
+          if (onPlayAll != null)
+            TextButton.icon(
+              onPressed: onPlayAll,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                foregroundColor: scheme.primary,
+              ),
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 19),
+              label: Text('播放全部'.tr, style: const TextStyle(fontSize: 13)),
+            ),
+          if (onPlayAll != null) const SizedBox(width: 4),
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: onTapMore,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '查看更多($count)'.tr,
+                    style: TextStyle(fontSize: 13, color: secondary),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: secondary),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-  Widget _buildAuthorSection(SearchComplexGroup authorGroup, search_ctrl.SearchController controller) {
-    final authors = authorGroup.authorList;
+  Widget _buildAuthorSection(SearchComplexGroup authorGroup) {
+    // 优先展示实名认证歌手（IsReal == 1），后援会/电台等非歌手账号排后
+    final raw = authorGroup.authorList;
+    final authors = [
+      ...raw.where((a) => a.isReal == 1),
+      ...raw.where((a) => a.isReal != 1),
+    ].take(10).toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('歌手'.tr, authorGroup.total, () => controller.selectTab(5)),
+        _buildSectionHeader(
+          '歌手'.tr,
+          authorGroup.total,
+          () => controller.selectTab(5),
+        ),
         SizedBox(
-          height: 180,
+          height: 154,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: authors.length,
-            itemBuilder: (context, index) {
-              return _AuthorCard(author: authors[index]);
+            itemBuilder: (context, index) =>
+                _AuthorCard(author: authors[index]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSongSection(SearchComplexGroup songGroup) {
+    final songs = songGroup.songList;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader(
+          '单曲'.tr,
+          songGroup.total,
+          () => controller.selectTab(1),
+          onPlayAll: () => _playAllSongs(context, songs),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= 920) {
+                final shown = songs.take(6).toList();
+                return GridView.builder(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: shown.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisExtent: 68,
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 4,
+                  ),
+                  itemBuilder: (context, index) =>
+                      _SongListItem(song: shown[index], compact: true),
+                );
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final song in songs.take(5))
+                    _SongListItem(song: song, compact: true),
+                ],
+              );
             },
           ),
         ),
@@ -262,47 +763,68 @@ class SearchPage extends StatelessWidget {
     );
   }
 
-  // ==================== 单曲区块 ====================
-
-  Widget _buildSongSection(SearchComplexGroup songGroup, search_ctrl.SearchController controller) {
-    final songs = songGroup.songList;
+  Widget _buildAlbumSection(SearchComplexGroup albumGroup) {
+    final albums = albumGroup.albumList.take(12).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('单曲'.tr, songGroup.total, () => controller.selectTab(1)),
-        ...songs.take(5).map((song) => _SongListItem(song: song)),
+        _buildSectionHeader(
+          '专辑'.tr,
+          albumGroup.total,
+          () => controller.selectTab(3),
+        ),
+        SizedBox(
+          height: 226,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: albums.length,
+            itemBuilder: (context, index) => Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: SizedBox(
+                width: 162,
+                child: _AlbumCard(album: albums[index]),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
 
-  // ==================== 歌单区块 ====================
-
-  Widget _buildSpecialSection(SearchComplexGroup specialGroup, search_ctrl.SearchController controller, BuildContext context) {
-    final collects = specialGroup.collectList;
+  Widget _buildSpecialSection(SearchComplexGroup specialGroup) {
+    final collects = specialGroup.collectList.take(12).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('歌单'.tr, specialGroup.total, () => controller.selectTab(2)),
+        _buildSectionHeader(
+          '歌单'.tr,
+          specialGroup.total,
+          () => controller.selectTab(2),
+        ),
         SizedBox(
-          height: 220,
+          height: 232,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: collects.length,
             itemBuilder: (context, index) {
               final collect = collects[index];
-              return Container(
-                width: 160,
-                margin: const EdgeInsets.only(right: 12),
-                child: _SpecialCard(
-                  id: _specialDetailId(
-                    gid: collect.gid,
-                    specialId: collect.specialId,
+              return Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: SizedBox(
+                  width: 164,
+                  child: _SpecialCard(
+                    id: _specialDetailId(
+                      gid: collect.gid,
+                      specialId: collect.specialId,
+                    ),
+                    name: stripHtmlTags(collect.specialName),
+                    img: collect.img,
+                    songCount: collect.songCount,
+                    nickname: collect.nickname,
+                    playCount: _formatCountText(collect.playCount),
                   ),
-                  name: stripHtmlTags(collect.specialName),
-                  img: collect.img,
-                  songCount: collect.songCount,
-                  nickname: collect.nickname,
                 ),
               );
             },
@@ -312,10 +834,8 @@ class SearchPage extends StatelessWidget {
     );
   }
 
-  // ==================== MV 区块 ====================
-
-  Widget _buildMvSection(SearchComplexGroup mvGroup, search_ctrl.SearchController controller, BuildContext context) {
-    final mvs = mvGroup.mvList;
+  Widget _buildMvSection(SearchComplexGroup mvGroup) {
+    final mvs = mvGroup.mvList.take(12).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -326,365 +846,162 @@ class SearchPage extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: mvs.length,
-            itemBuilder: (context, index) {
-              return Container(
-                width: 200,
-                margin: const EdgeInsets.only(right: 12),
-                child: _MvCard(mv: mvs[index]),
-              );
-            },
+            itemBuilder: (context, index) => Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: SizedBox(width: 216, child: _MvCard(mv: mvs[index])),
+            ),
           ),
         ),
       ],
     );
   }
 
-  // ==================== 区块标题 ====================
+  // ==================== 分类 Tab ====================
 
-  Widget _buildSectionHeader(String title, int count, VoidCallback onTapMore) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          GestureDetector(
-            onTap: onTapMore,
-            child: Text(
-              '查看更多($count)'.tr,
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
+  Widget _buildSongTab() {
+    return _buildCategoryScaffold(
+      type: 'song',
+      bodySliversBuilder: (context) {
+        final songs = controller.songResult.value?.lists ?? const [];
+        final total = controller.totalCount('song');
+        final scheme = Theme.of(context).colorScheme;
+        return [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Row(
+                children: [
+                  Text(
+                    '共 $total 首'.tr,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: scheme.onSurface.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  const Spacer(),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _playAllSongs(context, songs),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                    label: Text('播放全部'.tr),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
-      ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) => _SongListItem(
+                  song: songs[index],
+                  index: index + 1,
+                  showIndex: true,
+                ),
+                childCount: songs.length,
+              ),
+            ),
+          ),
+        ];
+      },
     );
   }
 
-  // ==================== 单曲列表（完整） ====================
-
-  Widget _buildSongList(search_ctrl.SearchController controller) {
-    return Obx(() {
-      if (controller.isLoading.value) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
+  Widget _buildSpecialTab() {
+    return _buildCategoryScaffold(
+      type: 'special',
+      bodySliversBuilder: (context) {
+        final specials = controller.specialResult.value?.lists ?? const [];
+        return [
+          const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          _gridSectionSliver(
+            specials,
+            minCrossAxisExtent: 190,
+            minColumns: 2,
+            maxColumns: 6,
+            crossSpacing: 14,
+            mainAxisSpacing: 20,
+            extentForWidth: (w) => w + 62,
+            itemBuilder: (special) => _SpecialCard(
+              id: _specialDetailId(
+                gid: special.gid,
+                specialId: special.specialId,
               ),
-            ),
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          ],
-        );
-      }
-
-      final songs = controller.songResult.value?.lists ?? [];
-
-      if (songs.isEmpty) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-             SliverFillRemaining(
-              child: Center(child: Text('暂无单曲'.tr, style: TextStyle(color: Colors.grey))),
-            ),
-          ],
-        );
-      }
-
-      return CustomScrollView(
-        slivers: [
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _TabBarSliverDelegate(
-              child: _buildTabBar(controller),
+              name: special.displaySpecialName,
+              img: special.img,
+              songCount: special.songCount,
+              nickname: special.nickname,
+              playCount: _formatCount(special.playCount),
             ),
           ),
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => _SongListItem(song: songs[index]),
-              childCount: songs.length,
-            ),
-          ),
-        ],
-      );
-    });
+        ];
+      },
+    );
   }
 
-  // ==================== 歌单网格（完整） ====================
-
-  Widget _buildSpecialGrid(search_ctrl.SearchController controller) {
-    return Obx(() {
-      if (controller.isLoading.value) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          ],
-        );
-      }
-
-      final specials = controller.specialResult.value?.lists ?? [];
-
-      if (specials.isEmpty) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-             SliverFillRemaining(
-              child: Center(child: Text('暂无歌单'.tr, style: TextStyle(color: Colors.grey))),
-            ),
-          ],
-        );
-      }
-
-      return CustomScrollView(
-        slivers: [
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _TabBarSliverDelegate(
-              child: _buildTabBar(controller),
-            ),
+  Widget _buildAlbumTab() {
+    return _buildCategoryScaffold(
+      type: 'album',
+      bodySliversBuilder: (context) {
+        final albums = controller.albumResult.value?.lists ?? const [];
+        return [
+          const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          _gridSectionSliver(
+            albums,
+            minCrossAxisExtent: 180,
+            minColumns: 2,
+            maxColumns: 6,
+            crossSpacing: 14,
+            mainAxisSpacing: 20,
+            extentForWidth: (w) => w + 62,
+            itemBuilder: (album) => _AlbumCard(album: album),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.all(16),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 4,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-                childAspectRatio: 0.82,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final special = specials[index];
-                  return _SpecialCard(
-                    id: _specialDetailId(
-                      gid: special.gid,
-                      specialId: special.specialId,
-                    ),
-                    name: special.displaySpecialName,
-                    img: special.img,
-                    songCount: special.songCount,
-                    nickname: special.nickname,
-                  );
-                },
-                childCount: specials.length,
-              ),
-            ),
-          ),
-        ],
-      );
-    });
+        ];
+      },
+    );
   }
 
-  // ==================== 专辑网格（完整） ====================
-
-  Widget _buildAlbumGrid(search_ctrl.SearchController controller) {
-    return Obx(() {
-      if (controller.isLoading.value) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          ],
-        );
-      }
-
-      final albums = controller.albumResult.value?.lists ?? [];
-
-      if (albums.isEmpty) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-             SliverFillRemaining(
-              child: Center(child: Text('暂无专辑'.tr, style: TextStyle(color: Colors.grey))),
-            ),
-          ],
-        );
-      }
-
-      return CustomScrollView(
-        slivers: [
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _TabBarSliverDelegate(
-              child: _buildTabBar(controller),
-            ),
+  Widget _buildMvTab() {
+    return _buildCategoryScaffold(
+      type: 'mv',
+      bodySliversBuilder: (context) {
+        final mvs = controller.mvResult.value?.lists ?? const [];
+        return [
+          const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          _gridSectionSliver(
+            mvs,
+            minCrossAxisExtent: 270,
+            minColumns: 1,
+            maxColumns: 4,
+            crossSpacing: 16,
+            mainAxisSpacing: 20,
+            extentForWidth: (w) => w * 9 / 16 + 62,
+            itemBuilder: (mv) => _MvCard(mv: mv),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.all(16),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 4,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-                childAspectRatio: 0.82,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => _AlbumCard(album: albums[index]),
-                childCount: albums.length,
-              ),
-            ),
-          ),
-        ],
-      );
-    });
+        ];
+      },
+    );
   }
 
-  // ==================== MV 网格（完整） ====================
-
-  Widget _buildMvGrid(search_ctrl.SearchController controller) {
-    return Obx(() {
-      if (controller.isLoading.value) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          ],
-        );
-      }
-
-      final mvs = controller.mvResult.value?.lists ?? [];
-
-      if (mvs.isEmpty) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-             SliverFillRemaining(
-              child: Center(child: Text('暂无MV'.tr, style: TextStyle(color: Colors.grey))),
-            ),
-          ],
-        );
-      }
-
-      return CustomScrollView(
-        slivers: [
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _TabBarSliverDelegate(
-              child: _buildTabBar(controller),
-            ),
+  Widget _buildAuthorTab() {
+    return _buildCategoryScaffold(
+      type: 'author',
+      bodySliversBuilder: (context) {
+        final authors = controller.authorResult.value?.lists ?? const [];
+        return [
+          const SliverToBoxAdapter(child: SizedBox(height: 8)),
+          _gridSectionSliver(
+            authors,
+            minCrossAxisExtent: 460,
+            minColumns: 1,
+            maxColumns: 2,
+            crossSpacing: 16,
+            mainAxisSpacing: 4,
+            extentForWidth: (_) => 82,
+            itemBuilder: (author) => _AuthorListItem(author: author),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.all(16),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-                childAspectRatio: 1.2,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => _MvCard(mv: mvs[index]),
-                childCount: mvs.length,
-              ),
-            ),
-          ),
-        ],
-      );
-    });
-  }
-
-  // ==================== 歌手列表（完整） ====================
-
-  Widget _buildAuthorList(search_ctrl.SearchController controller) {
-    return Obx(() {
-      if (controller.isLoading.value) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          ],
-        );
-      }
-
-      final authors = controller.authorResult.value?.lists ?? [];
-
-      if (authors.isEmpty) {
-        return CustomScrollView(
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _TabBarSliverDelegate(
-                child: _buildTabBar(controller),
-              ),
-            ),
-             SliverFillRemaining(
-              child: Center(child: Text('暂无歌手'.tr, style: TextStyle(color: Colors.grey))),
-            ),
-          ],
-        );
-      }
-
-      return CustomScrollView(
-        slivers: [
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _TabBarSliverDelegate(
-              child: _buildTabBar(controller),
-            ),
-          ),
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => _AuthorListItem(author: authors[index]),
-              childCount: authors.length,
-            ),
-          ),
-        ],
-      );
-    });
+        ];
+      },
+    );
   }
 }
 
@@ -696,16 +1013,21 @@ class _TabBarSliverDelegate extends SliverPersistentHeaderDelegate {
   _TabBarSliverDelegate({required this.child});
 
   @override
-  double get minExtent => 44;
+  double get minExtent => 48;
 
   @override
-  double get maxExtent => 44;
+  double get maxExtent => 48;
 
   @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
     return Material(
       elevation: overlapsContent ? 2 : 0,
-      color: Colors.white,
+      shadowColor: Colors.black.withValues(alpha: 0.12),
+      color: Theme.of(context).scaffoldBackgroundColor,
       child: child,
     );
   }
@@ -713,444 +1035,5 @@ class _TabBarSliverDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(covariant _TabBarSliverDelegate oldDelegate) {
     return true;
-  }
-}
-
-// ==================== 子组件 ====================
-
-/// 单曲列表项
-class _SongListItem extends StatelessWidget {
-  final SearchSongInfo song;
-
-  const _SongListItem({required this.song});
-
-  /// 点击单曲：加入播放列表并立即切换到这首歌播放
-  Future<void> _play() async {
-    final musicController = Get.find<MusicController>();
-    final ok = await musicController.addAndPlaySong(_searchSongToItem(song));
-    if (!ok) {
-      Get.snackbar(
-        '无法播放'.tr,
-        musicController.audioService.lastUrlError ??
-            '《${song.displaySongName}》暂时无法播放'.tr,
-      );
-      return;
-    }
-    Get.toNamed('/player');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final musicController = Get.find<MusicController>();
-    return Obx(() {
-      // 当前正在播放的歌曲高亮（与歌单页 / 播放列表保持一致）
-      final isPlaying = song.fileHash.isNotEmpty &&
-          musicController.currentSong?.hash == song.fileHash;
-      final playingColor = Theme.of(context).colorScheme.primary;
-
-      return InkWell(
-        onTap: _play,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: CachedNetworkImage(
-                    imageUrl: getImageUri(song.coverUrl150),
-                    fit: BoxFit.cover,
-                    errorWidget: (context, url, error) => Container(
-                      color: _greyBgColor,
-                      child: const Icon(
-                        Icons.music_note,
-                        color: Colors.grey,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      song.displaySongName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: playingColor,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            song.displayArtistName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 12, color: Colors.grey[600]),
-                          ),
-                        ),
-                        // MV 角标：点击直接进 MV 播放页（与歌单详情页一致）
-                        if (song.mvHash.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          GestureDetector(
-                            onTap: () => Get.toNamed(
-                              '/mv',
-                              arguments: {
-                                'hash': song.mvHash,
-                                'title': song.displaySongName,
-                              },
-                            ),
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 4, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: Colors.pink.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(3),
-                                  border: Border.all(
-                                      color: Colors.pink, width: 0.8),
-                                ),
-                                child: const Text(
-                                  'MV',
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    color: Colors.pink,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              isPlaying
-                  ? Icon(Icons.volume_up, size: 18, color: playingColor)
-                  : Text(
-                      song.durationLabel,
-                      style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-                    ),
-            ],
-          ),
-        ),
-      );
-    });
-  }
-}
-
-/// 歌手卡片（横向列表用）
-class _AuthorCard extends StatelessWidget {
-  final SearchAuthorInfo author;
-
-  const _AuthorCard({required this.author});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => Get.toNamed(
-        '/artist/detail',
-        arguments: {'singerid': author.authorId},
-      ),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: Container(
-          width: 120,
-          margin: const EdgeInsets.only(right: 12),
-          child: Column(
-            children: [
-              ClipOval(
-                child: SizedBox(
-                  width: 80,
-                  height: 80,
-                  child: CachedNetworkImage(
-                    imageUrl: getImageUri(author.avatar),
-                    fit: BoxFit.cover,
-                    errorWidget: (context, url, error) => Container(
-                      color: _greyBgColor,
-                      child: const Icon(Icons.person, color: Colors.grey),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                author.authorName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '歌曲: ${author.audioCount}'.tr,
-                style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 歌手列表项（完整列表用）
-class _AuthorListItem extends StatelessWidget {
-  final SearchAuthorInfo author;
-
-  const _AuthorListItem({required this.author});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () => Get.toNamed(
-        '/artist/detail',
-        arguments: {'singerid': author.authorId},
-      ),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-        child: Row(
-          children: [
-            ClipOval(
-              child: SizedBox(
-                width: 56,
-                height: 56,
-                child: CachedNetworkImage(
-                  imageUrl: getImageUri(author.avatar),
-                  fit: BoxFit.cover,
-                  errorWidget: (context, url, error) => Container(
-                    color: _greyBgColor,
-                    child: const Icon(Icons.person, color: Colors.grey, size: 20),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    author.displayAuthorName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '歌曲: ${author.audioCount} · 粉丝: ${author.fansNum}'.tr,
-                    style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.chevron_right, color: Colors.grey),
-              onPressed: () => Get.toNamed(
-                '/artist/detail',
-                arguments: {'singerid': author.authorId},
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 歌单卡片（综合搜索与歌单搜索共用，接收展示字段）
-class _SpecialCard extends StatelessWidget {
-  /// 全局收藏ID（`collection_3_xxx` 格式，即 gid 字段）
-  ///
-  /// 歌单详情接口 /pubsongs/v2/get_other_list_file_nofilt 仅接受此格式，
-  /// 数字 specialid 与 gcid_xxx 格式均会返回 error_code=20010。
-  final String id;
-  final String name;
-  final String img;
-  final int songCount;
-  final String nickname;
-
-  const _SpecialCard({
-    required this.id,
-    required this.name,
-    required this.img,
-    required this.songCount,
-    required this.nickname,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    // 详情页（PlaylistScreen）的封面用 Hero(tag: id) 承接转场，
-    // 这里必须用同一个 tag，否则点击进入详情时封面「飞入」动画会丢失。
-    Widget cover = ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: AspectRatio(
-        aspectRatio: 1,
-        child: CachedNetworkImage(
-          imageUrl: getImageUri(img),
-          fit: BoxFit.cover,
-          errorWidget: (context, url, error) => Container(
-            color: _greyBgColor,
-            child: const Icon(Icons.music_note, color: Colors.grey),
-          ),
-        ),
-      ),
-    );
-    if (id.isNotEmpty) {
-      cover = Hero(tag: id, child: cover);
-    }
-
-    return InkWell(
-      onTap: () {
-        if (id.isEmpty) return;
-        Get.toNamed('/playlist/detail', arguments: {
-          'id': id,
-          'name': name,
-          'pic': img,
-        });
-      },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          cover,
-          const SizedBox(height: 6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$songCount首 · $nickname'.tr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// MV 卡片
-class _MvCard extends StatelessWidget {
-  final SearchMvInfo mv;
-
-  const _MvCard({required this.mv});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () {
-        // TODO: 跳转到 MV 播放页
-      },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  CachedNetworkImage(
-                    imageUrl: getImageUri(mv.coverUrl, size: 240),
-                    fit: BoxFit.cover,
-                    errorWidget: (context, url, error) => Container(
-                      color: _greyBgColor,
-                      child: const Icon(Icons.videocam, color: Colors.grey),
-                    ),
-                  ),
-                  const Center(
-                    child: Icon(Icons.play_circle_outline, color: Colors.white, size: 40),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            mv.displayMvName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            mv.displaySingerName,
-            style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 专辑卡片
-class _AlbumCard extends StatelessWidget {
-  final SearchAlbumInfo album;
-
-  const _AlbumCard({required this.album});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () {
-        // TODO: 跳转到专辑详情页
-      },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: CachedNetworkImage(
-                imageUrl: getImageUri(album.img),
-                fit: BoxFit.cover,
-                errorWidget: (context, url, error) => Container(
-                  color: _greyBgColor,
-                  child: const Icon(Icons.album, color: Colors.grey),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            album.displayAlbumName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            album.displayArtistName,
-            style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-          ),
-        ],
-      ),
-    );
   }
 }

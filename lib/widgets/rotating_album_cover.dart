@@ -43,29 +43,32 @@ class _RotatingAlbumCoverState extends State<RotatingAlbumCover>
         builder: (BuildContext context, BoxConstraints constraints) {
           return ClipOval(
             // borderRadius: BorderRadius.circular(500),
-            child: AspectRatio(aspectRatio: 1,child: song == null
-                ? Container(
-                    color: Colors.grey[800],
-                    child: Center(
-                      child: Icon(
-                        Icons.music_note,
-                        size: constraints.maxWidth / 2,
-                        color: Colors.grey[600],
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: song == null
+                  ? Container(
+                      color: Colors.grey[800],
+                      child: Center(
+                        child: Icon(
+                          Icons.music_note,
+                          size: constraints.maxWidth / 2,
+                          color: Colors.grey[600],
+                        ),
                       ),
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: song.cover,
+                      fit: BoxFit.cover,
+                      progressIndicatorBuilder:
+                          (context, url, downloadProgress) =>
+                              CircularProgressIndicator(
+                                value: downloadProgress.progress,
+                              ),
+                      errorWidget: (context, url, error) =>
+                          const Icon(Icons.music_note),
                     ),
-                  )
-                : CachedNetworkImage(
-                    imageUrl: song.cover,
-                    fit: BoxFit.cover,
-                    progressIndicatorBuilder:
-                        (context, url, downloadProgress) =>
-                            CircularProgressIndicator(
-                              value: downloadProgress.progress,
-                            ),
-                    errorWidget: (context, url, error) =>
-                        const Icon(Icons.music_note),
-                  ),
-          ));
+            ),
+          );
         },
       );
     });
@@ -73,8 +76,6 @@ class _RotatingAlbumCoverState extends State<RotatingAlbumCover>
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
-    print(size);
     if (widget.ignoreHero) {
       return RotationTransition(
         turns: _animController,

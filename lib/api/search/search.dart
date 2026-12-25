@@ -2,6 +2,7 @@ import '../request/request.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/config/util.dart';
 import 'package:ku_gou_music/models/search/search_song_response.dart';
+import 'package:ku_gou_music/models/search/search_song_info.dart';
 import 'package:ku_gou_music/models/search/search_special_response.dart';
 import 'package:ku_gou_music/models/search/search_album_response.dart';
 import 'package:ku_gou_music/models/search/search_mv_response.dart';
@@ -24,11 +25,7 @@ import 'package:ku_gou_music/models/search/search_complex_response.dart';
 const _searchHost = 'https://complexsearch.kugou.com';
 
 /// Web 端搜索通用参数
-Map<String, String> _webSearchParams(
-  String keywords,
-  int page,
-  int pagesize,
-) {
+Map<String, String> _webSearchParams(String keywords, int page, int pagesize) {
   final timestamp = DateTime.now().millisecondsSinceEpoch;
   return {
     'keyword': keywords,
@@ -73,7 +70,7 @@ Future<Map<String, dynamic>> _webSearch(
         'Referer': 'https://www.kugou.com/',
       },
     ),
-  );
+  ).timeout(const Duration(seconds: 15));
 
   final body = res.body;
   if (body is Map<String, dynamic> && body['status'] == 1) {
@@ -144,28 +141,154 @@ Future<SearchLyricResponse> searchLyric(
   return SearchLyricResponse.fromJson(data);
 }
 
-/// 综合搜索（App 端接口，需要设备注册）
+/// 综合搜索
+///
+/// 原 App 端 `/v6/search/complex`（AndroidFilter + 安卓签名）在酷狗侧已返回
+/// `error_code=20006 (err signature)` 与全空分组，这里改为并行请求 Web 端各分类接口
+/// 并聚合成 `SearchComplexResponse` 分组结构；个别分类失败不影响其他分组展示。
 Future<SearchComplexResponse> searchComplex(
   String keywords, [
   int page = 1,
   int? pagesize,
 ]) async {
-  final dataMap = {
-    "platform": 'AndroidFilter',
-    "keyword": keywords,
-    "page": page,
-    "pagesize": pagesize ?? 30,
-    "cursor": 0,
-  };
+  final songSize = pagesize ?? 30;
+  final groupSize = songSize.clamp(10, 20);
+
+  Future<Map<String, dynamic>?> safeSearch(String type, int size) async {
+    try {
+      return await _webSearch(type, keywords, page, size);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  final results = await Future.wait([
+    safeSearch('song', songSize),
+    safeSearch('special', groupSize),
+    safeSearch('album', groupSize),
+    safeSearch('mv', groupSize),
+    safeSearch('author', groupSize),
+  ]);
+
+  if (results.every((r) => r == null)) {
+    throw Exception('搜索失败'.tr);
+  }
+
+  List<dynamic> rawList(int index) {
+    final data = results[index];
+    final list = data?['lists'];
+    return list is List ? list : const [];
+  }
+
+  int totalOf(int index) {
+    final total = results[index]?['total'];
+    if (total is int) return total;
+    return int.tryParse('$total') ?? 0;
+  }
+
+  // Web 歌单原始字段中 abtags/theme 等可能是 List，统一映射为 SearchCollectInfo 兼容结构
+  final collectItems = rawList(1)
+      .whereType<Map>()
+      .map(
+        (m) => <String, dynamic>{
+          'specialid': m['specialid'] ?? 0,
+          'specialname': m['specialname']?.toString() ?? '',
+          'img': m['img']?.toString() ?? '',
+          'intro': m['intro']?.toString() ?? '',
+          'song_count': m['song_count'] ?? 0,
+          'play_count': m['play_count']?.toString() ?? '',
+          'nickname': m['nickname']?.toString() ?? '',
+          'gid': m['gid']?.toString() ?? '',
+        },
+      )
+      .toList();
+
+  final groups = <SearchComplexGroup>[
+    SearchComplexGroup(type: 'song', total: totalOf(0), lists: rawList(0)),
+    SearchComplexGroup(type: 'collect', total: totalOf(1), lists: collectItems),
+    SearchComplexGroup(type: 'album', total: totalOf(2), lists: rawList(2)),
+    SearchComplexGroup(type: 'mv', total: totalOf(3), lists: rawList(3)),
+    SearchComplexGroup(type: 'author', total: totalOf(4), lists: rawList(4)),
+  ];
+
+  return SearchComplexResponse(lists: groups);
+}
+
+/// 专辑歌曲列表结果
+class AlbumSongsResult {
+  final List<SearchSongInfo> songs;
+  final int total;
+
+  const AlbumSongsResult({required this.songs, required this.total});
+}
+
+/// 获取专辑歌曲列表（酷狗移动端公开 v3 接口，无需登录与签名）
+///
+/// 上游返回 `data.info` 项字段：`hash`/`filename`（歌手 - 歌名）/`duration`（秒）/
+/// `mvhash`/`sqhash`/`320hash`/`audio_id`/`trans_param.union_cover` 等。
+Future<AlbumSongsResult> getAlbumSongs(
+  int albumId, {
+  int page = 1,
+  int pagesize = 60,
+}) async {
   final res = await createRequest(
     RequestOptions(
-      url: '/v6/search/complex',
-      baseURL: _searchHost,
+      url: '/api/v3/album/song',
+      // mobilecdnbj.kugou.com 的 HTTPS 证书域名不匹配会导致握手失败，需使用 HTTP
+      baseURL: 'http://mobilecdnbj.kugou.com',
       method: 'GET',
-      params: dataMap,
-      encryptType: 'android',
+      params: {
+        'albumid': albumId.toString(),
+        'page': page.toString(),
+        'pagesize': pagesize.toString(),
+      },
+      clearDefaultParams: true,
+      notSignature: true,
+      headers: {
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
     ),
-  );
+  ).timeout(const Duration(seconds: 15));
 
-  return SearchComplexResponse.fromJson(res.body?['data']);
+  final body = res.body;
+  if (body is! Map || body['status'] != 1) {
+    throw Exception('获取专辑歌曲失败'.tr);
+  }
+  final data = body['data'];
+  if (data is! Map) {
+    return const AlbumSongsResult(songs: [], total: 0);
+  }
+  final rawList = data['info'] is List ? data['info'] as List : const [];
+  final total = data['total'] is num
+      ? (data['total'] as num).toInt()
+      : int.tryParse('${data['total']}') ?? rawList.length;
+
+  final songs = <SearchSongInfo>[];
+  for (final item in rawList) {
+    if (item is! Map) continue;
+    final fileName = item['filename']?.toString() ?? '';
+    final sep = fileName.indexOf(' - ');
+    final artist = sep >= 0 ? fileName.substring(0, sep) : '';
+    final title = sep >= 0 ? fileName.substring(sep + 3) : fileName;
+    final transParam = item['trans_param'];
+    final cover = transParam is Map
+        ? transParam['union_cover']?.toString() ?? ''
+        : '';
+    songs.add(
+      SearchSongInfo(
+        id: int.tryParse('${item['audio_id']}') ?? 0,
+        songName: title,
+        singerName: artist,
+        fileHash: item['hash']?.toString() ?? '',
+        duration: int.tryParse('${item['duration']}') ?? 0,
+        image: cover,
+        mvHash: item['mvhash']?.toString() ?? '',
+        sqFileHash: item['sqhash']?.toString() ?? '',
+        hqFileHash: item['320hash']?.toString() ?? '',
+        privilege: int.tryParse('${item['privilege']}') ?? 0,
+      ),
+    );
+  }
+  return AlbumSongsResult(songs: songs, total: total);
 }

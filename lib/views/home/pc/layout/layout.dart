@@ -14,14 +14,16 @@ class HomePage extends GetView {
 
   @override
   Widget build(BuildContext context) {
-    Get.put(LocalRouterController(initialRoute: initialRoute, routes: routes));
+    final router = Get.put(
+      LocalRouterController(initialRoute: initialRoute, routes: routes),
+    );
     Get.put(MusicController());
 
     // 原生标题栏被隐藏时，由布局顶部渲染自定义窗口控制栏（仅 Windows 桌面）
     final nativeTitleBarOn =
         Get.find<SettingsController>().values['nativeTitleBar'] == 'on';
-    final showWindowControls = !nativeTitleBarOn &&
-        defaultTargetPlatform == TargetPlatform.windows;
+    final showWindowControls =
+        !nativeTitleBarOn && defaultTargetPlatform == TargetPlatform.windows;
     final topInset = showWindowControls ? 32.0 : 0.0;
 
     return Scaffold(
@@ -32,14 +34,59 @@ class HomePage extends GetView {
             top: topInset,
             child: Row(
               children: [
-                Sidebar(),
-                Expanded(child: LocalRouter()),
+                // 设置页全屏展示：隐藏应用侧栏（保留固定内容宽度做平滑收起动画）
+                Obx(() {
+                  final showSidebar = router.currentRoute != '/settings';
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    width: showSidebar ? Sidebar.width : 0,
+                    child: ClipRect(
+                      child: OverflowBox(
+                        minWidth: Sidebar.width,
+                        maxWidth: Sidebar.width,
+                        alignment: Alignment.centerLeft,
+                        child: const SizedBox(
+                          width: Sidebar.width,
+                          child: Sidebar(),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                const Expanded(child: LocalRouter()),
               ],
             ),
           ),
           if (showWindowControls)
-            const Positioned(left: 0, right: 0, top: 0, child: _WindowControlBar()),
-          Positioned(left: 0, right: 0, bottom: 0, child: BottomControl()),
+            const Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: _WindowControlBar(),
+            ),
+          // 设置页全屏展示：底部播放栏滑出隐藏，返回后恢复
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Obx(() {
+              final isSettings = router.currentRoute == '/settings';
+              return IgnorePointer(
+                ignoring: isSettings,
+                child: AnimatedSlide(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  offset: isSettings ? const Offset(0, 1) : Offset.zero,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: isSettings ? 0 : 1,
+                    child: const BottomControl(),
+                  ),
+                ),
+              );
+            }),
+          ),
         ],
       ),
     );

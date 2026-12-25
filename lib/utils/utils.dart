@@ -1,12 +1,16 @@
-
 /// 格式化展示毫秒
 String formatMilliseconds(int milliseconds) {
   Duration duration = Duration(milliseconds: milliseconds);
   return duration.toString().split('.').first.padLeft(8, "0");
 }
 
+/// 图片地址统一升级为 https，避免明文 http 被系统安全策略拦截
+String ensureHttps(String url) {
+  return url.startsWith('http://') ? 'https://${url.substring(7)}' : url;
+}
+
 String getImageUri(String url, {int size = 480, Pattern reg = '{size}'}) {
-  return url.replaceAll(reg, size.toString());
+  return ensureHttps(url.replaceAll(reg, size.toString()));
 }
 
 /// 去除搜索接口返回的 HTML 高亮标记（如 <em>关键词</em>）

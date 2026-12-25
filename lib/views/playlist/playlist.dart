@@ -7,9 +7,10 @@ import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
-import 'playlist.controller.dart';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
+import 'playlist.controller.dart';
+import 'playlist_download.dart';
 
 /// 收藏歌曲到"我喜欢"歌单（MoeKoe 的单曲收藏 = 加入"我喜欢"歌单）
 Future<void> collectSongToLike(SongItemStruct song) async {
@@ -27,19 +28,30 @@ Future<void> collectSongToLike(SongItemStruct song) async {
       }
     }
     if (like == null) {
-      Get.snackbar('提示'.tr, '未找到「我喜欢」歌单'.tr, snackPosition: SnackPosition.BOTTOM);
+      Get.snackbar(
+        '提示'.tr,
+        '未找到「我喜欢」歌单'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+      );
       return;
     }
     final listid = like['listid'];
     if (listid is! int) {
-      Get.snackbar('提示'.tr, '「我喜欢」歌单信息异常'.tr, snackPosition: SnackPosition.BOTTOM);
+      Get.snackbar(
+        '提示'.tr,
+        '「我喜欢」歌单信息异常'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+      );
       return;
     }
-    // 与 AddToPlaylistDialog 一致的 name|hash|albumId|mixSongId 格式
     final songData = '${song.name}|${song.hash}|0|${song.audio_id}';
     final addRes = await addToPlaylist(songsData: [songData], listId: listid);
     if (addRes.body?['status'] == 1) {
-      Get.snackbar('提示'.tr, '已收藏到「我喜欢」'.tr, snackPosition: SnackPosition.BOTTOM);
+      Get.snackbar(
+        '提示'.tr,
+        '已收藏到「我喜欢」'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+      );
     } else {
       throw Exception(addRes.body?['msg'] ?? '收藏失败'.tr);
     }
@@ -48,10 +60,28 @@ Future<void> collectSongToLike(SongItemStruct song) async {
   }
 }
 
-class PlaylistScreen extends GetWidget {
+String formatSongDuration(int milliseconds) {
+  final totalSeconds = (milliseconds / 1000).round();
+  final hours = totalSeconds ~/ 3600;
+  final minutes = ((totalSeconds % 3600) ~/ 60).toString().padLeft(2, '0');
+  final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+  return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
+}
+
+String formatPlayCount(int count) {
+  if (count >= 1000000000) return '${(count / 1000000000).toStringAsFixed(1)}B';
+  if (count >= 10000) return '${(count / 10000).toStringAsFixed(1)}w';
+  return count.toString();
+}
+
+String cleanIntro(String raw) =>
+    stripHtmlTags(raw).replaceAll(RegExp(r'\s+'), ' ').trim();
+
+class PlaylistScreen extends StatefulWidget {
   final String id;
   final String name;
   final String pic;
+
   const PlaylistScreen({
     super.key,
     required this.id,
@@ -60,338 +90,208 @@ class PlaylistScreen extends GetWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final PlaylistController controller = Get.put(PlaylistController());
-    final MusicController musicController = Get.find();
+  State<PlaylistScreen> createState() => _PlaylistScreenState();
+}
 
-    final width = MediaQuery.of(context).size.width;
-    final isWide = width > 800;
+class _PlaylistScreenState extends State<PlaylistScreen> {
+  late final String _tag = 'playlist_${widget.id}_${identityHashCode(this)}';
+  late final PlaylistController controller;
+  late final MusicController musicController;
 
-    final bgCardColor = Theme.of(context).cardColor;
+  @override
+  void initState() {
+    super.initState();
+    controller = Get.put(PlaylistController(), tag: _tag);
+    musicController = Get.find<MusicController>();
+    controller.loadPlaylist(widget.id);
+  }
 
-    /// 播放歌单全部歌曲
-    void onPlayPlaylist() async {
-      // 记录歌单播放历史
-      final historyService = PlayHistoryService();
-      await historyService.addPlaylist(PlaylistPlayHistory(
-        id: id,
-        name: name,
-        cover: pic,
+  @override
+  void dispose() {
+    if (Get.isRegistered<PlaylistController>(tag: _tag)) {
+      Get.delete<PlaylistController>(tag: _tag);
+    }
+    super.dispose();
+  }
+
+  String get _coverUrl =>
+      widget.pic.isEmpty ? '' : getImageUri(widget.pic, size: 600);
+
+  String get _title => widget.name.isNotEmpty
+      ? widget.name
+      : (controller.playListInfo.value.specialname ?? '');
+
+  Future<void> _onPlayPlaylist() async {
+    final songs = List<SongItemStruct>.from(controller.playlist);
+    if (songs.isEmpty) {
+      Get.snackbar(
+        '提示'.tr,
+        '歌单暂无可播放歌曲'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return;
+    }
+    final historyService = PlayHistoryService();
+    await historyService.addPlaylist(
+      PlaylistPlayHistory(
+        id: widget.id,
+        name: _title,
+        cover: widget.pic,
         playTime: DateTime.now().millisecondsSinceEpoch,
         intro: controller.playListInfo.value.intro,
-      ));
+      ),
+    );
 
-      await musicController.loadPlaylistMusic(controller.playlist);
-      musicController.audioService.play();
-      Get.toNamed('/player');
-    }
+    controller.resetSort();
+    await musicController.loadPlaylistMusic(songs);
+    await musicController.playSong(0);
+    musicController.audioService.play();
+    Get.toNamed('/player');
+  }
 
-    return Scaffold(
-      body: NestedScrollView(
-        floatHeaderSlivers: true, // 允许头部浮动
-        headerSliverBuilder: (context, innerBoxIsScrolled) {
-          return [
-            SliverAppBar(
-              // PC 端固定横幅高度，避免超高方图；移动端保持方形封面
-              expandedHeight: isWide ? 260.0 : width,
-              pinned: true, // 固定顶部
-              title: isWide
-                  ? Text(name, style: Theme.of(context).textTheme.titleSmall)
-                  : null,
-              flexibleSpace: isWide
-                  ? FlexibleSpaceBar(
-                      background: _buildWideBanner(
-                        context,
-                        controller,
-                        onPlayPlaylist,
-                      ),
-                    )
-                  // 移动端用自定义头部：标题左边距随折叠进度变化，
-                  // 展开时贴左、折叠进工具栏时自动让开返回箭头
-                  : _MobileFlexibleSpace(
-                      background: _buildMobileBanner(context),
-                      title: _buildMobileTitle(),
-                    ),
-            ),
-            // 简介与操作按钮：仅移动端展示（PC 已整合进横幅）
-            if (!isWide)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: Obx(
-                    () => ExpandText(
-                      content: controller.playListInfo.value.intro ?? '',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ),
+  void _toggleFavorite() =>
+      controller.toggleFavorite(gid: widget.id, name: _title);
+
+  void _downloadAll() {
+    downloadSongsWithProgress(
+      context,
+      List<SongItemStruct>.from(controller.playlist),
+      playlistName: _title,
+    );
+  }
+
+  void _sharePlaylist() {
+    final url = playlistShareUrl(widget.id, controller.playListInfo.value);
+    final text = '推荐歌单：《\${title}》 \${url}'.tr
+        .replaceAll(r'${title}', _title)
+        .replaceAll(r'${url}', url);
+    copyShareText(context, text);
+  }
+
+  Widget _buildCover(String url, double size, {double radius = 10}) {
+    final placeholder = Container(
+      color: Colors.black26,
+      child: Icon(
+        Icons.music_note_rounded,
+        color: Colors.white70,
+        size: size * 0.4,
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: url.isEmpty
+            ? placeholder
+            : CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.cover,
+                placeholder: (_, _) => placeholder,
+                errorWidget: (_, _, _) => placeholder,
               ),
-            if (!isWide)
-              SliverToBoxAdapter(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.only(left: 8, top: 4, bottom: 12),
-                  decoration: BoxDecoration(color: bgCardColor),
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      IconButton(
-                        onPressed: onPlayPlaylist,
-                        iconSize: 28,
-                        tooltip: '播放全部'.tr,
-                        icon: Icon(Icons.play_circle_outline_rounded),
-                      ),
-                      IconButton(
-                        onPressed: () =>
-                            controller.toggleFavorite(gid: id, name: name),
-                        iconSize: 28,
-                        tooltip: '收藏'.tr,
-                        icon: Obx(
-                          () => Icon(
-                            controller.isFavorited.value
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_outline_rounded,
-                            color: controller.isFavorited.value
-                                ? Colors.pinkAccent
-                                : null,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () {},
-                        iconSize: 28,
-                        tooltip: '下载'.tr,
-                        icon: Icon(Icons.download_outlined),
-                      ),
-                      IconButton(
-                        onPressed: () {},
-                        iconSize: 28,
-                        tooltip: '分享'.tr,
-                        icon: Icon(Icons.share_outlined),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ];
-        },
-        body: isWide
-            ? Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1000),
-                  child: PlaylistView(id: id),
-                ),
-              )
-            : PlaylistView(id: id),
       ),
     );
   }
 
-  /// 移动端封面上的标题：白色粗体 + 投影，保证在任意封面上都可读
-  Widget _buildMobileTitle() {
-    return Text(
-      name,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        fontSize: 17,
-        fontWeight: FontWeight.w700,
-        color: Colors.white,
-        height: 1.2,
-        shadows: [
-          Shadow(
-            color: Colors.black54,
-            blurRadius: 10,
-            offset: Offset(0, 1),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 移动端头部：方形封面 + 上下暗色蒙版（顶部保证返回箭头可读，底部保证标题可读）
-  Widget _buildMobileBanner(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
+  Widget _buildTagPills(List<String> tags, {bool darkBackground = true}) {
+    if (tags.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
       children: [
-        Hero(
-          tag: id,
-          child: CachedNetworkImage(
-            imageUrl: pic.isEmpty ? 'https://picsum.photos/1200/600' : pic,
-            fit: BoxFit.cover,
-            repeat: ImageRepeat.noRepeat,
-          ),
-        ),
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, 0.22, 0.5, 1.0],
-              colors: [
-                Colors.black38,
-                Colors.transparent,
-                Colors.black12,
-                Colors.black87,
-              ],
+        for (final tag in tags.take(4))
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: darkBackground
+                  ? Colors.white.withValues(alpha: 0.2)
+                  : Theme.of(
+                      context,
+                    ).colorScheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              tag,
+              style: TextStyle(
+                fontSize: 11,
+                color: darkBackground
+                    ? Colors.white
+                    : Theme.of(context).colorScheme.primary,
+              ),
             ),
           ),
-        ),
       ],
     );
   }
 
-  /// PC 端头部：模糊封面背景横幅 + 封面缩略图 + 歌单信息 + 操作按钮
-  Widget _buildWideBanner(
-    BuildContext context,
-    PlaylistController controller,
-    VoidCallback onPlay,
-  ) {
-    final theme = Theme.of(context);
-    return Stack(
-      fit: StackFit.expand,
+  List<String> _tagNames() {
+    final tags = controller.playListInfo.value.tags ?? [];
+    return tags
+        .map((e) => e.tagName?.trim() ?? '')
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  Widget _buildMetaLine({bool onDark = true, bool compact = false}) {
+    final color = onDark
+        ? Colors.white.withValues(alpha: 0.82)
+        : Theme.of(context).textTheme.bodySmall?.color;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        // 模糊封面背景
-        if (pic.isNotEmpty)
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50),
-            child: CachedNetworkImage(imageUrl: pic, fit: BoxFit.cover),
-          )
-        else
-          Container(color: theme.colorScheme.surfaceContainerHighest),
-        // 渐变压暗（顶部保证工具栏可读，底部保证文字可读）
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, 0.45, 1.0],
-              colors: [Colors.black45, Colors.transparent, Colors.black54],
-            ),
-          ),
-        ),
-        // 横幅内容
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 20,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1000),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Hero(
-                      tag: id,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          width: 150,
-                          height: 150,
-                          child: pic.isEmpty
-                              ? Container(
-                                  color: Colors.white24,
-                                  child: const Icon(
-                                    Icons.music_note,
-                                    color: Colors.white,
-                                    size: 42,
-                                  ),
-                                )
-                              : CachedNetworkImage(
-                                  imageUrl: pic,
-                                  fit: BoxFit.cover,
-                                ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 20),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Obx(
-                            () => Text(
-                              (controller.playListInfo.value.intro ?? '')
-                                  .replaceAll(RegExp(r'\s+'), ' '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.4,
-                                color: Colors.white.withValues(alpha: 0.75),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              FilledButton.icon(
-                                onPressed: onPlay,
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: Obx(
-                                  () => Text(
-                                    '播放全部 (${controller.playlist.length})'.tr,
-                                  ),
-                                ),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: theme.colorScheme.primary,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 10,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Obx(
-                                () => _bannerButton(
-                                  controller.isFavorited.value
-                                      ? Icons.favorite_rounded
-                                      : Icons.favorite_outline_rounded,
-                                  controller.isFavorited.value ? '已收藏'.tr : '收藏'.tr,
-                                  onPressed: () => controller.toggleFavorite(
-                                      gid: id, name: name),
-                                  foreground: controller.isFavorited.value
-                                      ? Colors.pinkAccent
-                                      : Colors.white,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              _bannerButton(Icons.download_outlined, '下载'.tr),
-                              const SizedBox(width: 10),
-                              _bannerButton(Icons.share_outlined, '分享'.tr),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+        Obx(() {
+          final count = controller.playListInfo.value.playCount ?? 0;
+          if (count <= 0) return const SizedBox.shrink();
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.headphones_rounded, size: 14, color: color),
+              const SizedBox(width: 4),
+              Text(
+                formatPlayCount(count),
+                style: TextStyle(fontSize: 12, color: color),
               ),
-            ),
-          ),
-        ),
+            ],
+          );
+        }),
+        Obx(() {
+          final count = controller.totalCount.value > 0
+              ? controller.totalCount.value
+              : controller.playlist.length;
+          return Text(
+            '共 \${count} 首'.tr.replaceAll(r'${count}', count.toString()),
+            style: TextStyle(fontSize: 12, color: color),
+          );
+        }),
+        if (!compact)
+          Obx(() {
+            final info = controller.playListInfo.value;
+            final creator = info.nickname ?? '';
+            final date = controller.updateDate.value;
+            final parts = <String>[
+              if (creator.isNotEmpty) creator,
+              if (date.isNotEmpty) date,
+            ];
+            if (parts.isEmpty) return const SizedBox.shrink();
+            return Text(
+              parts.join(' · '),
+              style: TextStyle(fontSize: 12, color: color),
+            );
+          }),
       ],
     );
   }
 
   /// PC 横幅中的次级操作按钮
-  Widget _bannerButton(IconData icon, String label,
-      {VoidCallback? onPressed, Color? foreground}) {
+  Widget _bannerButton(
+    IconData icon,
+    String label, {
+    VoidCallback? onPressed,
+    Color? foreground,
+  }) {
     return OutlinedButton.icon(
       onPressed: onPressed,
       icon: Icon(icon, size: 18),
@@ -399,405 +299,1088 @@ class PlaylistScreen extends GetWidget {
       style: OutlinedButton.styleFrom(
         foregroundColor: foreground ?? Colors.white,
         side: BorderSide(
-          color: (foreground ?? Colors.white).withValues(alpha: 0.5),
+          color: (foreground ?? Colors.white).withValues(alpha: 0.55),
         ),
+        backgroundColor: Colors.black.withValues(alpha: 0.12),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       ),
     );
   }
-}
 
-/// 移动端自定义折叠头部
-///
-/// 系统 [FlexibleSpaceBar] 在指定了 `titlePadding` 后，展开与折叠全程都用同一个
-/// 左边距，导致标题折叠进工具栏时压住返回箭头。这里读取 [FlexibleSpaceBarSettings]
-/// 拿到折叠进度 t，让标题左边距从「展开贴左 16」过渡到「折叠让开箭头的 66」，
-/// 同时顶部蒙版随折叠加深，保证白色标题在工具栏中依然清晰。
-class _MobileFlexibleSpace extends StatelessWidget {
-  final Widget background;
-  final Widget title;
+  Widget _buildWideBannerContent(
+    BuildContext context,
+    double t,
+    Color collapsedIconColor,
+  ) {
+    final theme = Theme.of(context);
+    final bannerOpacity = (1 - t * 1.35).clamp(0.0, 1.0);
+    final collapsedOpacity = ((t - 0.55) / 0.45).clamp(0.0, 1.0);
+    final topInset = MediaQuery.paddingOf(context).top;
 
-  const _MobileFlexibleSpace({required this.background, required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final settings =
-            context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
-        final maxExtent = settings?.maxExtent ?? constraints.maxHeight;
-        final minExtent = settings?.minExtent ?? constraints.minHeight;
-        final delta = math.max(maxExtent - minExtent, 1.0);
-        // t: 0 = 完全展开，1 = 完全折叠
-        final t = ((maxExtent - (settings?.currentExtent ?? maxExtent)) / delta)
-            .clamp(0.0, 1.0);
-
-        // 有返回箭头时折叠态让开箭头（Material 规范为 72，取 66 更紧凑）
-        final collapsedStart = (settings?.hasLeading ?? true) ? 66.0 : 16.0;
-        final start = 16.0 + (collapsedStart - 16.0) * t;
-        // 展开时标题略大，折叠时回到常规字号
-        final scale = 1.2 + (1.0 - 1.2) * t;
-        // 展开时标题贴封面底部；折叠进工具栏后垂直居中，与返回箭头保持同一水平线
-        final titleAlignment =
-            Alignment.lerp(Alignment.bottomLeft, Alignment.centerLeft, t)!;
-        // 顶部蒙版随折叠加深：black38 -> 约 black70
-        final topScrim = Color.lerp(
-          const Color(0x61000000), // black38
-          const Color(0xB3000000), // black70
-          t,
-        )!;
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            background,
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.38],
-                    colors: [topScrim, Colors.transparent],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: start,
-              right: 56.0 + (16.0 - 56.0) * t,
-              // 展开时距底 14（贴封面底部）；折叠时贴底且高度=工具栏，
-              // 配合居中对齐即可与返回箭头垂直居中对齐
-              bottom: 14.0 * (1 - t),
-              height: kToolbarHeight,
-              child: Align(
-                alignment: titleAlignment,
-                child: Transform.scale(
-                  alignment: titleAlignment,
-                  scale: scale,
-                  child: title,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class PlaylistView extends GetView<PlaylistController> {
-  final String id;
-  const PlaylistView({super.key, required this.id});
-
-  @override
-  Widget build(BuildContext context) {
-    final MusicController musicController = Get.find();
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
-
-    /// 重载加载歌单详情
-    if (controller.playlist.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        controller.reset();
-      });
-    }
-    controller.getPlaylist(id);
-
-    return Obx(() {
-      final len = controller.playlist.length;
-      // 当前播放歌曲 hash（用于行高亮）
-      final playingHash = musicController.currentSong?.hash;
-      return CustomScrollView(
-        slivers: [
-          // 表头 - 使用 SliverPersistentHeader 实现悬浮（仅 PC 宽屏展示，移动端隐藏避免占位与假排序箭头）
-          if (len > 0 && isWide)
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _PlaylistHeaderDelegate(
-                isWide: isWide,
-                backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-              ),
-            ),
-          SliverList(
-            delegate: SliverChildBuilderDelegate((context, index) {
-              if (len == 0) {
-                return SizedBox(
-                  height: 200,
-                  child: Center(
-                    child: controller.isFailed.value
-                        ? Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Opacity(
+          opacity: (1 - t * 1.2).clamp(0.0, 1.0),
+          child: _buildBannerBackdrop(),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 20,
+          child: Opacity(
+            opacity: bannerOpacity,
+            child: IgnorePointer(
+              ignoring: bannerOpacity < 0.4,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1120),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Hero(
+                          tag: widget.id,
+                          child: _buildCover(_coverUrl, 148, radius: 12),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.error_outline,
-                                size: 32,
-                                color: Colors.grey,
+                              Text(
+                                _title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  shadows: [
+                                    Shadow(
+                                      color: Colors.black45,
+                                      blurRadius: 10,
+                                    ),
+                                  ],
+                                ),
                               ),
                               const SizedBox(height: 8),
-                              Text(
-                                '歌单加载失败'.tr,
-                                style: TextStyle(color: Colors.grey[600]),
+                              Obx(
+                                () => Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (_tagNames().isNotEmpty) ...[
+                                      _buildTagPills(_tagNames()),
+                                      const SizedBox(height: 6),
+                                    ],
+                                    _buildMetaLine(),
+                                  ],
+                                ),
                               ),
-                              TextButton(
-                                onPressed: () => controller.getPlaylist(id),
-                                child:  Text('重试'.tr),
+                              Obx(() {
+                                final intro = cleanIntro(
+                                  controller.playListInfo.value.intro ?? '',
+                                );
+                                if (intro.isEmpty) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Tooltip(
+                                    message: '查看完整简介'.tr,
+                                    child: InkWell(
+                                      onTap: () => _showIntroDialog(intro),
+                                      child: Text(
+                                        intro,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          height: 1.4,
+                                          color: Colors.white.withValues(
+                                            alpha: 0.8,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }),
+                              const SizedBox(height: 14),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
+                                children: [
+                                  FilledButton.icon(
+                                    onPressed: _onPlayPlaylist,
+                                    icon: const Icon(Icons.play_arrow_rounded),
+                                    label: Obx(
+                                      () => Text(
+                                        '播放全部 (\${count})'.tr.replaceAll(
+                                          r'${count}',
+                                          controller.playlist.length.toString(),
+                                        ),
+                                      ),
+                                    ),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          theme.colorScheme.primary,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                  ),
+                                  Obx(
+                                    () => _bannerButton(
+                                      controller.isFavorited.value
+                                          ? Icons.favorite_rounded
+                                          : Icons.favorite_outline_rounded,
+                                      controller.isFavorited.value
+                                          ? '已收藏'.tr
+                                          : '收藏'.tr,
+                                      onPressed: _toggleFavorite,
+                                      foreground: controller.isFavorited.value
+                                          ? Colors.pinkAccent
+                                          : Colors.white,
+                                    ),
+                                  ),
+                                  _bannerButton(
+                                    Icons.download_outlined,
+                                    '下载'.tr,
+                                    onPressed: _downloadAll,
+                                  ),
+                                  _bannerButton(
+                                    Icons.share_outlined,
+                                    '分享'.tr,
+                                    onPressed: _sharePlaylist,
+                                  ),
+                                ],
                               ),
                             ],
-                          )
-                        : const CircularProgressIndicator(),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                );
-              }
-              final item = controller.playlist[index];
-              return _PlaylistSongRow(
-                index: index,
-                song: item,
-                isWide: isWide,
-                isPlaying: item.hash == playingHash,
-                onTap: () async {
-                  await musicController.loadPlaylistMusic(controller.playlist);
-                  await musicController.playSong(index);
-                  musicController.audioService.play();
-                  Get.toNamed('/player');
-                },
-                onLongPress: () => _showSongOptions(context, item, index),
-              );
-            }, childCount: math.max(len, 1)),
-          )
+                ),
+              ),
+            ),
+          ),
+        ),
+        // 折叠后工具栏：显示迷你封面 + 标题 + 快捷操作，避免与展开标题重复
+        Positioned(
+          left: 56,
+          right: 12,
+          top: topInset,
+          height: kToolbarHeight,
+          child: Opacity(
+            opacity: collapsedOpacity,
+            child: IgnorePointer(
+              ignoring: collapsedOpacity < 0.5,
+              child: Row(
+                children: [
+                  _buildCover(_coverUrl, 32, radius: 4),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: theme.textTheme.titleMedium?.color,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _onPlayPlaylist,
+                    tooltip: '播放全部'.tr,
+                    icon: Icon(
+                      Icons.play_circle_fill_rounded,
+                      color: theme.colorScheme.primary,
+                      size: 28,
+                    ),
+                  ),
+                  Obx(
+                    () => IconButton(
+                      onPressed: _toggleFavorite,
+                      tooltip: '收藏'.tr,
+                      icon: Icon(
+                        controller.isFavorited.value
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: controller.isFavorited.value
+                            ? Colors.pinkAccent
+                            : collapsedIconColor,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMobileFlexibleSpace(BuildContext context, double t) {
+    final theme = Theme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final bannerOpacity = (1 - t * 1.35).clamp(0.0, 1.0);
+    final collapsedOpacity = ((t - 0.55) / 0.45).clamp(0.0, 1.0);
+    final toolbarColor = Color.lerp(
+      Colors.white,
+      theme.textTheme.titleMedium?.color ?? theme.colorScheme.onSurface,
+      t,
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Opacity(
+          opacity: (1 - t * 1.2).clamp(0.0, 1.0),
+          child: _buildBannerBackdrop(),
+        ),
+        // 展开态：小方封面 + 右侧标题与信息，替代原先占满整屏的方形大图
+        Positioned(
+          left: 16,
+          right: 16,
+          top: topInset + kToolbarHeight + 6,
+          bottom: 14,
+          child: Opacity(
+            opacity: bannerOpacity,
+            child: IgnorePointer(
+              ignoring: bannerOpacity < 0.4,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Hero(
+                    tag: widget.id,
+                    child: _buildCover(_coverUrl, 92, radius: 10),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.25,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _buildMetaLine(compact: true),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        // 折叠态工具栏标题
+        Positioned(
+          left: 58,
+          right: 52,
+          top: topInset,
+          height: kToolbarHeight,
+          child: Opacity(
+            opacity: collapsedOpacity,
+            child: IgnorePointer(
+              ignoring: collapsedOpacity < 0.5,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: toolbarColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        // 顶部右侧：折叠时播放、始终可分享
+        Positioned(
+          right: 2,
+          top: topInset,
+          height: kToolbarHeight,
+          child: Opacity(
+            opacity: ((t - 0.4) / 0.6).clamp(0.0, 1.0),
+            child: IgnorePointer(
+              ignoring: t < 0.7,
+              child: IconButton(
+                onPressed: _onPlayPlaylist,
+                tooltip: '播放全部'.tr,
+                icon: Icon(
+                  Icons.play_circle_fill_rounded,
+                  size: 26,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBannerBackdrop() {
+    final theme = Theme.of(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(color: theme.colorScheme.surfaceContainerHighest),
+        if (_coverUrl.isNotEmpty)
+          ClipRect(
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 42, sigmaY: 42),
+              child: CachedNetworkImage(
+                imageUrl: _coverUrl,
+                fit: BoxFit.cover,
+                errorWidget: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0.0, 0.45, 1.0],
+              colors: [Colors.black45, Colors.black26, Colors.black87],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showIntroDialog(String intro) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('歌单简介'.tr),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520, maxHeight: 420),
+          child: SingleChildScrollView(child: SelectableText(intro)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('知道了'.tr),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildMobileIntroAndTags(ThemeData theme) {
+    return Obx(() {
+      final intro = cleanIntro(controller.playListInfo.value.intro ?? '');
+      final tags = _tagNames();
+      if (intro.isEmpty && tags.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (tags.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: _buildTagPills(tags, darkBackground: false),
+              ),
+            if (intro.isNotEmpty)
+              ExpandText(
+                content: intro,
+                numLines: 2,
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+        ),
       );
     });
   }
 
-  void _showSongOptions(BuildContext context, SongItemStruct song, int index) {
-    final MusicController musicController = Get.find();
-
-    Get.bottomSheet(
-      Container(
-        height: 500,
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardColor,
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
-          ),
-        ),
-        child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 歌曲信息头部
-              Container(
-                padding: EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: song.cover.isNotEmpty
-                          ? CachedNetworkImage(
-                              imageUrl: song.cover,
-                              width: 48,
-                              height: 48,
-                              fit: BoxFit.cover,
-                            )
-                          : Container(
-                              width: 48,
-                              height: 48,
-                              color: Colors.grey[300],
-                              child: Icon(Icons.music_note, color: Colors.grey[600]),
-                            ),
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            song.name,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            song.author,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Theme.of(context).textTheme.bodySmall?.color,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+  Widget _buildMobileActions(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _onPlayPlaylist,
+              icon: const Icon(Icons.play_arrow_rounded, size: 20),
+              label: Obx(
+                () => Text(
+                  '播放全部 (\${count})'.tr.replaceAll(
+                    r'${count}',
+                    controller.playlist.length.toString(),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Divider(height: 1),
-              Expanded(child: 
-                ListView(
-                  physics: NeverScrollableScrollPhysics(),
-                  children: [
-                  // 操作选项
-                  _buildOptionTile(context,
-                    icon: Icons.play_arrow,
-                    label: '立即播放'.tr,
-                    onTap: () async {
-                      Get.back();
-                      await musicController.loadPlaylistMusic(controller.playlist);
-                      await musicController.playSong(index);
-                      musicController.audioService.play();
-                      Get.toNamed('/player');
-                    },
-                  ),
-                  _buildOptionTile(context,
-                    icon: Icons.queue_music,
-                    label: '下一首播放'.tr,
-                    onTap: () {
-                      Get.back();
-                      // TODO: 添加到下一首播放
-                    },
-                  ),
-                  _buildOptionTile(context,
-                    icon: Icons.playlist_add,
-                    label: '添加到歌单'.tr,
-                    onTap: () {
-                      Get.back();
-                      showAddToPlaylistDialog(context, song);
-                    },
-                  ),
-                  _buildOptionTile(context,
-                    icon: Icons.favorite_border,
-                    label: '收藏'.tr,
-                    onTap: () {
-                      Get.back();
-                      collectSongToLike(song);
-                    },
-                  ),
-                  if (song.mvhash.isNotEmpty)
-                    _buildOptionTile(context,
-                      icon: Icons.music_video_outlined,
-                      label: '播放MV'.tr,
-                      onTap: () {
-                        Get.back();
-                        Get.toNamed(
-                          '/mv',
-                          arguments: {'hash': song.mvhash, 'title': song.name},
-                        );
-                      },
-                    ),
-                  _buildOptionTile(context,
-                    icon: Icons.share,
-                    label: '分享'.tr,
-                    onTap: () {
-                      Get.back();
-                    },
-                  ),
-                  _buildOptionTile(context,
-                    icon: Icons.delete_outline,
-                    label: '从列表中移除'.tr,
-                    textColor: Colors.red,
-                    iconColor: Colors.red,
-                    onTap: () {
-                      Get.back();
-                    },
-                )])
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 42),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
               ),
-              SizedBox(height: 20),
-            ],
+            ),
           ),
-        ),
+          Obx(
+            () => IconButton(
+              onPressed: _toggleFavorite,
+              tooltip: '收藏'.tr,
+              icon: Icon(
+                controller.isFavorited.value
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                color: controller.isFavorited.value ? Colors.pinkAccent : null,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: _downloadAll,
+            tooltip: '下载'.tr,
+            icon: const Icon(Icons.download_outlined),
+          ),
+          IconButton(
+            onPressed: _sharePlaylist,
+            tooltip: '分享'.tr,
+            icon: const Icon(Icons.share_outlined),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildOptionTile(BuildContext context, {
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    Color? textColor,
-    Color? iconColor,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: ListTile(
-        leading: Icon(icon, color: iconColor ?? Theme.of(context).iconTheme.color),
-        title: Text(
-          label,
-          style: TextStyle(color: textColor),
-        ),
-        onTap: onTap,
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 800;
+    final topInset = MediaQuery.paddingOf(context).top;
+
+    return Scaffold(
+      body: PlaylistSongList(
+        id: widget.id,
+        playlistName: _title,
+        controller: controller,
+        isWide: isWide,
+        headerSlivers: [
+          SliverAppBar(
+            pinned: true,
+            automaticallyImplyLeading: false,
+            expandedHeight: isWide ? 292.0 : 228.0 + topInset,
+            backgroundColor: theme.scaffoldBackgroundColor,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            leadingWidth: 52,
+            leading: Builder(
+              builder: (ctx) {
+                final t = _collapseProgress(ctx);
+                final iconColor = Color.lerp(
+                  Colors.white,
+                  theme.iconTheme.color ?? theme.colorScheme.onSurface,
+                  t,
+                );
+                return IconButton(
+                  onPressed: () => Get.back(),
+                  tooltip: '返回'.tr,
+                  icon: Icon(Icons.arrow_back_rounded, color: iconColor),
+                );
+              },
+            ),
+            flexibleSpace: LayoutBuilder(
+              builder: (ctx, constraints) {
+                final t = _collapseProgress(ctx);
+                return isWide
+                    ? _buildWideBannerContent(
+                        ctx,
+                        t,
+                        theme.iconTheme.color ?? theme.colorScheme.onSurface,
+                      )
+                    : _buildMobileFlexibleSpace(ctx, t);
+              },
+            ),
+          ),
+          if (!isWide)
+            SliverToBoxAdapter(child: _buildMobileIntroAndTags(theme)),
+          if (!isWide) SliverToBoxAdapter(child: _buildMobileActions(theme)),
+          if (!isWide)
+            SliverToBoxAdapter(
+              child: Divider(
+                height: 1,
+                color: theme.dividerColor.withValues(alpha: 0.35),
+              ),
+            ),
+        ],
       ),
+    );
+  }
+
+  double _collapseProgress(BuildContext context) {
+    final settings = context
+        .dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
+    if (settings == null) return 0.0;
+    final delta = math.max(settings.maxExtent - settings.minExtent, 1.0);
+    return ((settings.maxExtent - settings.currentExtent) / delta).clamp(
+      0.0,
+      1.0,
     );
   }
 }
 
-/// 表头组件
-class _PlaylistTableHeader extends StatelessWidget {
+/// 歌曲列表区（含歌内搜索、排序表头、右键/长按/更多菜单）
+class PlaylistSongList extends StatefulWidget {
+  final String id;
+  final String playlistName;
+  final PlaylistController controller;
   final bool isWide;
+  final List<Widget> headerSlivers;
 
-  const _PlaylistTableHeader({required this.isWide});
+  const PlaylistSongList({
+    super.key,
+    required this.id,
+    required this.playlistName,
+    required this.controller,
+    required this.isWide,
+    this.headerSlivers = const [],
+  });
+
+  @override
+  State<PlaylistSongList> createState() => _PlaylistSongListState();
+}
+
+class _PlaylistSongListState extends State<PlaylistSongList> {
+  final TextEditingController _searchController = TextEditingController();
+  bool _mobileSearchOpen = false;
+  MusicController get musicController => Get.find<MusicController>();
+
+  PlaylistController get controller => widget.controller;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _playAt(List<SongItemStruct> list, int index) async {
+    if (index < 0 || index >= list.length) return;
+    await musicController.loadPlaylistMusic(list);
+    await musicController.playSong(index);
+    musicController.audioService.play();
+    Get.toNamed('/player');
+  }
+
+  void _showSongOptions(
+    BuildContext context,
+    SongItemStruct song,
+    int index,
+    List<SongItemStruct> list, {
+    Offset? globalPosition,
+  }) {
+    final items = <_SongMenuAction>[
+      _SongMenuAction('play', Icons.play_arrow_rounded, '立即播放'.tr),
+      _SongMenuAction('next', Icons.queue_play_next_rounded, '下一首播放'.tr),
+      _SongMenuAction('queue', Icons.playlist_add_rounded, '添加到播放队列'.tr),
+      _SongMenuAction('like', Icons.favorite_border_rounded, '收藏到「我喜欢」'.tr),
+      _SongMenuAction('add', Icons.library_add_outlined, '添加到歌单'.tr),
+      _SongMenuAction('download', Icons.download_outlined, '下载'.tr),
+      if (song.mvhash.isNotEmpty)
+        _SongMenuAction('mv', Icons.music_video_outlined, '播放MV'.tr),
+      _SongMenuAction('share', Icons.share_outlined, '分享'.tr),
+    ];
+
+    void runAction(String key) {
+      switch (key) {
+        case 'play':
+          _playAt(list, index);
+          break;
+        case 'next':
+          musicController.insertNextPlay(song).then((_) {
+            Get.snackbar(
+              '提示'.tr,
+              '已加入下一首播放'.tr,
+              snackPosition: SnackPosition.BOTTOM,
+            );
+          });
+          break;
+        case 'queue':
+          musicController.addToPlaylist(song).then((_) {
+            Get.snackbar(
+              '提示'.tr,
+              '已添加到播放队列'.tr,
+              snackPosition: SnackPosition.BOTTOM,
+            );
+          });
+          break;
+        case 'like':
+          collectSongToLike(song);
+          break;
+        case 'add':
+          showAddToPlaylistDialog(context, song);
+          break;
+        case 'download':
+          downloadSongsWithProgress(
+            context,
+            [song],
+            playlistName: widget.playlistName,
+            groupByPlaylist: false,
+          );
+          break;
+        case 'mv':
+          Get.toNamed(
+            '/mv',
+            arguments: {'hash': song.mvhash, 'title': song.name},
+          );
+          break;
+        case 'share':
+          copyShareText(
+            context,
+            '${song.author} - ${song.name}\n${songShareUrl(song)}',
+          );
+          break;
+      }
+    }
+
+    if (widget.isWide) {
+      final overlayState = Overlay.of(context);
+      final RenderBox overlayBox =
+          overlayState.context.findRenderObject() as RenderBox;
+      final pos =
+          globalPosition ??
+          overlayBox.localToGlobal(
+            Offset(overlayBox.size.width * 0.5, overlayBox.size.height * 0.3),
+          );
+      showMenu<String>(
+        context: context,
+        position: RelativeRect.fromLTRB(
+          pos.dx,
+          pos.dy,
+          overlayBox.size.width - pos.dx,
+          overlayBox.size.height - pos.dy,
+        ),
+        items: [
+          for (final item in items)
+            PopupMenuItem<String>(
+              value: item.key,
+              height: 38,
+              child: Row(
+                children: [
+                  Icon(item.icon, size: 18),
+                  const SizedBox(width: 10),
+                  Text(item.label, style: const TextStyle(fontSize: 13)),
+                ],
+              ),
+            ),
+        ],
+      ).then((value) {
+        if (value != null) runAction(value);
+      });
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
+          ),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+                  child: Row(
+                    children: [
+                      _SongCover(url: song.cover, size: 48),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              song.name,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              song.author,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(
+                                  sheetContext,
+                                ).textTheme.bodySmall?.color,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (final item in items)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(item.icon, size: 22),
+                          title: Text(
+                            item.label,
+                            style: const TextStyle(fontSize: 14),
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            Future.delayed(
+                              const Duration(milliseconds: 120),
+                              () {
+                                if (context.mounted) runAction(item.key);
+                              },
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSearchField({required bool autofocus}) {
+    return TextField(
+      controller: _searchController,
+      autofocus: autofocus,
+      onChanged: (v) => controller.searchQuery.value = v,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: '搜索歌单内歌曲'.tr,
+        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 34,
+          minHeight: 32,
+        ),
+        suffixIcon: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _searchController,
+          builder: (_, value, _) => value.text.isEmpty
+              ? const SizedBox.shrink()
+              : IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  onPressed: () {
+                    _searchController.clear();
+                    controller.searchQuery.value = '';
+                  },
+                ),
+        ),
+        contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide.none,
+        ),
+        filled: true,
+        fillColor: Theme.of(context).cardColor,
+      ),
+    );
+  }
+
+  Widget _buildToolbar(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.isWide ? 20 : 16,
+        8,
+        widget.isWide ? 20 : 8,
+        4,
+      ),
+      child: Obx(() {
+        final searchQuery = controller.searchQuery.value;
+        final total = controller.playlist.length;
+        return Column(
+          children: [
+            Row(
+              children: [
+                Text(
+                  '歌曲列表 (\${count})'.tr.replaceAll(
+                    r'${count}',
+                    total.toString(),
+                  ),
+                  style: TextStyle(
+                    fontSize: widget.isWide ? 16 : 15,
+                    fontWeight: FontWeight.w700,
+                    color: theme.textTheme.titleMedium?.color,
+                  ),
+                ),
+                const Spacer(),
+                if (widget.isWide)
+                  SizedBox(
+                    width: 240,
+                    height: 36,
+                    child: _buildSearchField(autofocus: false),
+                  )
+                else ...[
+                  if (!_mobileSearchOpen && searchQuery.isEmpty)
+                    IconButton(
+                      onPressed: () => setState(() => _mobileSearchOpen = true),
+                      tooltip: '搜索歌单内歌曲'.tr,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.search_rounded, size: 22),
+                    ),
+                  PopupMenuButton<String>(
+                    tooltip: '排序'.tr,
+                    icon: const Icon(Icons.sort_rounded, size: 22),
+                    onSelected: (value) {
+                      if (value == 'default') {
+                        controller.resetSort();
+                      } else {
+                        controller.toggleSort(value);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      _sortMenuItem('default', '默认排序'.tr),
+                      _sortMenuItem('name', '按歌名'.tr),
+                      _sortMenuItem('author', '按歌手'.tr),
+                      _sortMenuItem('album', '按专辑'.tr),
+                      _sortMenuItem('time', '按时长'.tr),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+            if (!widget.isWide && (_mobileSearchOpen || searchQuery.isNotEmpty))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
+                child: Row(
+                  children: [
+                    Expanded(child: _buildSearchField(autofocus: true)),
+                    IconButton(
+                      onPressed: () {
+                        _searchController.clear();
+                        controller.searchQuery.value = '';
+                        setState(() => _mobileSearchOpen = false);
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      }),
+    );
+  }
+
+  PopupMenuItem<String> _sortMenuItem(String value, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: 40,
+      child: Obx(
+        () => Row(
+          children: [
+            SizedBox(
+              width: 20,
+              child: controller.sortField.value == value
+                  ? Icon(
+                      Icons.check_rounded,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.primary,
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 13)),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final textColor = Theme.of(context).textTheme.bodySmall?.color;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    return RefreshIndicator(
+      onRefresh: () => controller.refreshPlaylist(widget.id),
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          ...widget.headerSlivers,
+          SliverToBoxAdapter(child: _buildToolbar(context)),
+          if (widget.isWide)
+            Obx(() {
+              if (controller.playlist.isEmpty) {
+                return const SliverToBoxAdapter(child: SizedBox.shrink());
+              }
+              return SliverPersistentHeader(
+                pinned: true,
+                delegate: _PlaylistHeaderDelegate(
+                  backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                  controller: controller,
+                ),
+              );
+            }),
+          Obx(() {
+            final playingHash =
+                musicController.audioService.currentSong.value?.hash;
+            final list = controller.displayPlaylist;
+            final len = list.length;
 
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
-            width: 1,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          // 序号列
-          SizedBox(
-            width: 40,
-            child: Center(
-              child: Text('#', style: TextStyle(fontSize: 13, color: textColor)),
-            ),
-          ),
-          // 歌名
-          Expanded(
-            flex: 3,
-            child: Text(
-              '歌名'.tr,
-              style: TextStyle(fontSize: 13, color: textColor),
-            ),
-          ),
-          // 歌手
-          if (isWide)
-            Expanded(
-              flex: 2,
-              child: Text(
-                '歌手'.tr,
-                style: TextStyle(fontSize: 13, color: textColor),
-              ),
-            ),
-          // 专辑（宽屏模式）
-          if (isWide)
-            Expanded(
-              flex: 2,
-              child: Text(
-                '专辑'.tr,
-                style: TextStyle(fontSize: 13, color: textColor),
-              ),
-            ),
-          // 时间
-          SizedBox(
-            width: 60,
-            child: Text(
-              '时间'.tr,
-              style: TextStyle(fontSize: 13, color: textColor),
-              textAlign: TextAlign.right,
-            ),
+            if (controller.isInitialLoading.value &&
+                controller.playlist.isEmpty) {
+              return const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+
+            if (controller.isFailed.value && controller.playlist.isEmpty) {
+              return SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 40,
+                        color: Colors.grey,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '歌单加载失败'.tr,
+                        style: const TextStyle(color: Colors.grey),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.tonal(
+                        onPressed: () => controller.refreshPlaylist(widget.id),
+                        child: Text('重试'.tr),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            if (len == 0) {
+              final searching = controller.searchQuery.value.trim().isNotEmpty;
+              return SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Text(
+                    searching ? '未找到匹配的歌曲'.tr : '歌单内暂无歌曲'.tr,
+                    style: TextStyle(
+                      color: Theme.of(context).textTheme.bodySmall?.color,
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            return SliverList(
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final item = list[index];
+                final row = _PlaylistSongRow(
+                  index: index,
+                  song: item,
+                  isWide: widget.isWide,
+                  showDurationOnMobile: MediaQuery.sizeOf(context).width >= 380,
+                  isPlaying: item.hash == playingHash,
+                  onTap: () => _playAt(list, index),
+                  onLongPress: () =>
+                      _showSongOptions(context, item, index, list),
+                  onMoreTap: (buttonContext) {
+                    Offset? pos;
+                    final box = buttonContext.findRenderObject() as RenderBox?;
+                    if (box != null && box.hasSize) {
+                      pos = box.localToGlobal(Offset(0, box.size.height));
+                    }
+                    _showSongOptions(
+                      context,
+                      item,
+                      index,
+                      list,
+                      globalPosition: pos,
+                    );
+                  },
+                  onSecondaryTapUp: (details) => _showSongOptions(
+                    context,
+                    item,
+                    index,
+                    list,
+                    globalPosition: details.globalPosition,
+                  ),
+                );
+                return row;
+              }, childCount: len),
+            );
+          }),
+          SliverToBoxAdapter(
+            child: Obx(() {
+              final loadingMore = controller.isLoadingMore.value;
+              return Padding(
+                padding: EdgeInsets.only(
+                  top: loadingMore ? 14 : 0,
+                  bottom: (widget.isWide ? 36 : 24) + bottomPadding,
+                ),
+                child: loadingMore
+                    ? Center(
+                        child: Text(
+                          '正在加载更多...'.tr,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).textTheme.bodySmall?.color,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              );
+            }),
           ),
         ],
       ),
@@ -805,14 +1388,20 @@ class _PlaylistTableHeader extends StatelessWidget {
   }
 }
 
-/// SliverPersistentHeader 代理，实现表头悬浮
+class _SongMenuAction {
+  final String key;
+  final IconData icon;
+  final String label;
+  const _SongMenuAction(this.key, this.icon, this.label);
+}
+
 class _PlaylistHeaderDelegate extends SliverPersistentHeaderDelegate {
-  final bool isWide;
   final Color backgroundColor;
+  final PlaylistController controller;
 
   _PlaylistHeaderDelegate({
-    required this.isWide,
     required this.backgroundColor,
+    required this.controller,
   });
 
   @override
@@ -822,20 +1411,115 @@ class _PlaylistHeaderDelegate extends SliverPersistentHeaderDelegate {
   double get maxExtent => 40;
 
   @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return Container(
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final textColor = Theme.of(context).textTheme.bodySmall?.color;
+    return Material(
       color: backgroundColor,
-      child: _PlaylistTableHeader(isWide: isWide),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
+            ),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: 40,
+              child: Center(
+                child: Text(
+                  '#',
+                  style: TextStyle(fontSize: 12, color: textColor),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(flex: 3, child: _headerCell(context, '歌名'.tr, 'name')),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: _headerCell(context, '歌手'.tr, 'author')),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: _headerCell(context, '专辑'.tr, 'album')),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 64,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _headerCell(context, '时间'.tr, 'time', alignEnd: true),
+              ),
+            ),
+            const SizedBox(width: 44),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _headerCell(
+    BuildContext context,
+    String label,
+    String field, {
+    bool alignEnd = false,
+  }) {
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final textColor = Theme.of(context).textTheme.bodySmall?.color;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => controller.toggleSort(field),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Obx(() {
+          final active = controller.sortField.value == field;
+          final asc = controller.sortAscending.value;
+          final effectiveColor = active ? primaryColor : textColor;
+          return Align(
+            alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: effectiveColor,
+                  ),
+                ),
+                if (active)
+                  Icon(
+                    asc
+                        ? Icons.arrow_upward_rounded
+                        : Icons.arrow_downward_rounded,
+                    size: 13,
+                    color: effectiveColor,
+                  )
+                else
+                  Icon(
+                    Icons.unfold_more_rounded,
+                    size: 13,
+                    color: effectiveColor?.withValues(alpha: 0.55),
+                  ),
+              ],
+            ),
+          );
+        }),
+      ),
     );
   }
 
   @override
   bool shouldRebuild(covariant _PlaylistHeaderDelegate oldDelegate) {
-    return oldDelegate.isWide != isWide || oldDelegate.backgroundColor != backgroundColor;
+    return oldDelegate.backgroundColor != backgroundColor ||
+        oldDelegate.controller != controller;
   }
 }
 
-/// 歌曲角标标签
 class _SongBadge extends StatelessWidget {
   final String text;
   final Color color;
@@ -845,10 +1529,10 @@ class _SongBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-      margin: EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+      margin: const EdgeInsets.only(left: 4),
       decoration: BoxDecoration(
-        border: Border.all(color: color, width: 0.8),
+        border: Border.all(color: color.withValues(alpha: 0.85), width: 0.8),
         borderRadius: BorderRadius.circular(3),
       ),
       child: Text(
@@ -856,47 +1540,87 @@ class _SongBadge extends StatelessWidget {
         style: TextStyle(
           fontSize: 9,
           color: color,
-          fontWeight: FontWeight.w500,
-          height: 1.0,
+          fontWeight: FontWeight.w600,
+          height: 1.1,
         ),
       ),
     );
   }
 }
 
-/// 歌曲行组件
+class _SongCover extends StatelessWidget {
+  final String url;
+  final double size;
+  const _SongCover({required this.url, required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    final placeholder = Container(
+      width: size,
+      height: size,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Icon(
+        Icons.music_note_rounded,
+        size: size * 0.45,
+        color: Colors.grey,
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: url.isEmpty
+          ? placeholder
+          : CachedNetworkImage(
+              imageUrl: url,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              placeholder: (_, _) => placeholder,
+              errorWidget: (_, _, _) => placeholder,
+            ),
+    );
+  }
+}
+
 class _PlaylistSongRow extends StatelessWidget {
   final int index;
   final SongItemStruct song;
   final bool isWide;
+  final bool showDurationOnMobile;
   final bool isPlaying;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  final ValueChanged<BuildContext> onMoreTap;
+  final GestureTapUpCallback onSecondaryTapUp;
 
   const _PlaylistSongRow({
     required this.index,
     required this.song,
     required this.isWide,
+    required this.showDurationOnMobile,
     required this.isPlaying,
     required this.onTap,
     required this.onLongPress,
+    required this.onMoreTap,
+    required this.onSecondaryTapUp,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final playingColor = theme.colorScheme.primary;
+    final primary = theme.colorScheme.primary;
     final subColor = theme.textTheme.bodySmall?.color;
 
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
-      hoverColor: theme.colorScheme.primary.withValues(alpha: 0.08),
+      onSecondaryTapUp: onSecondaryTapUp,
+      hoverColor: primary.withValues(alpha: 0.07),
       child: Container(
         padding: isWide
-            ? const EdgeInsets.only(right: 10, top: 10, bottom: 10)
-            : const EdgeInsets.only(left: 4, right: 4, top: 10, bottom: 10),
+            ? const EdgeInsets.symmetric(horizontal: 20, vertical: 10)
+            : const EdgeInsets.fromLTRB(12, 8, 4, 8),
         decoration: BoxDecoration(
+          color: isPlaying ? primary.withValues(alpha: 0.06) : null,
           border: Border(
             bottom: BorderSide(
               color: theme.dividerColor.withValues(alpha: 0.3),
@@ -904,228 +1628,256 @@ class _PlaylistSongRow extends StatelessWidget {
             ),
           ),
         ),
-        child: Row(
-          children: [
-            // 序号列
-            SizedBox(
-              width: isWide ? 40 : 36,
-              child: Center(
-                child: isPlaying
-                    ? Icon(
-                        Icons.volume_up,
-                        size: 16,
-                        color: playingColor,
-                      )
-                    : Text(
-                        '${index + 1}',
-                        style: TextStyle(fontSize: 13, color: subColor),
-                      ),
-              ),
-            ),
-            // 歌名 + 角标
-            Expanded(
-              flex: 3,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          song.name,
-                          style: TextStyle(
-                            fontSize: isWide ? 14 : 15,
-                            fontWeight: FontWeight.w400,
-                            color: isPlaying ? playingColor : null,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      // 角标标签
-                      if (isWide) _buildBadges(),
-                    ],
-                  ),
-                  if (!isWide)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Row(children: [
-                        Expanded(
-                          child: Text(
-                            song.author,
-                            style: TextStyle(fontSize: 12, color: subColor),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        _buildBadges()
-                      ]),
-                    )
-                ],
-              ),
-            ),
-            // 歌手
-            if (isWide)
-              Expanded(
-                flex: 2,
-                child: Text(
-                  song.author,
-                  style: TextStyle(fontSize: 13, color: subColor),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            // 专辑（宽屏模式）
-            if (isWide)
-              Expanded(
-                flex: 2,
-                child: Text(
-                  song.origin_name.split('-').first.trim(),
-                  style: TextStyle(fontSize: 13, color: subColor),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            // 时间（仅宽屏）；移动端用更多按钮替代，释放横向空间
-            if (isWide)
-              SizedBox(
-                width: 60,
-                child: Text(
-                  formatMilliseconds(song.timelen),
-                  style: TextStyle(fontSize: 13, color: subColor),
-                  textAlign: TextAlign.right,
-                ),
-              )
-            else
-              IconButton(
-                onPressed: onLongPress,
-                icon: Icon(Icons.more_vert, size: 20, color: subColor),
-                tooltip: '更多'.tr,
-                visualDensity: VisualDensity.compact,
-              ),
-          ],
-        ),
+        child: isWide
+            ? _buildWideRow(primary, subColor)
+            : _buildMobileRow(primary, subColor),
       ),
     );
   }
 
-  /// 构建角标标签
+  Widget _buildIndex(Color primary, Color? subColor) {
+    return SizedBox(
+      width: isWide ? 40 : 24,
+      child: Center(
+        child: isPlaying
+            ? Icon(Icons.volume_up_rounded, size: 16, color: primary)
+            : Text(
+                '${index + 1}',
+                style: TextStyle(fontSize: 12, color: subColor),
+              ),
+      ),
+    );
+  }
+
   Widget _buildBadges() {
-    final badges = <Widget>[];
-
-    // VIP 角标（根据privilege判断）
-    if (song.privilege > 0) {
-      badges.add(_SongBadge(
-        text: 'VIP',
-        color: Colors.orange,
-      ));
-    }
-
-    // SQ 角标
-    if (song.is_sq) {
-      badges.add(_SongBadge(
-        text: 'SQ',
-        color: Colors.blue,
-      ));
-    }
-
-    // HQ 角标
-    if (song.is_hq) {
-      badges.add(_SongBadge(
-        text: 'HQ',
-        color: Colors.blue,
-      ));
-    }
-
-    // MV 角标：可点击，直接跳 MV 播放页
-    if (song.mvhash.isNotEmpty) {
-      badges.add(GestureDetector(
-        onTap: () => Get.toNamed(
-          '/mv',
-          arguments: {'hash': song.mvhash, 'title': song.name},
-        ),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: _SongBadge(
-            text: 'MV',
-            color: Colors.pink,
+    final badges = <Widget>[
+      if (song.privilege > 0)
+        const _SongBadge(text: 'VIP', color: Colors.orange),
+      if (song.is_sq)
+        const _SongBadge(text: 'SQ', color: Colors.blue)
+      else if (song.is_hq)
+        const _SongBadge(text: 'HQ', color: Colors.blue),
+      if (song.mvhash.isNotEmpty)
+        GestureDetector(
+          onTap: () => Get.toNamed(
+            '/mv',
+            arguments: {'hash': song.mvhash, 'title': song.name},
+          ),
+          child: const MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: _SongBadge(text: 'MV', color: Colors.pink),
           ),
         ),
-      ));
-    }
+    ];
+    if (badges.isEmpty) return const SizedBox.shrink();
+    return Row(mainAxisSize: MainAxisSize.min, children: badges);
+  }
 
-    if (badges.isEmpty) return SizedBox.shrink();
-
-    return Padding(
-      padding: EdgeInsets.only(left: 6),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: badges,
+  Widget _buildMoreButton(Color? subColor) {
+    return Builder(
+      builder: (btnCtx) => IconButton(
+        onPressed: () => onMoreTap(btnCtx),
+        icon: Icon(
+          isWide ? Icons.more_horiz_rounded : Icons.more_vert_rounded,
+          size: 20,
+          color: subColor,
+        ),
+        tooltip: '更多'.tr,
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+        padding: EdgeInsets.zero,
       ),
+    );
+  }
+
+  Widget _buildWideRow(Color primary, Color? subColor) {
+    return Row(
+      children: [
+        _buildIndex(primary, subColor),
+        const SizedBox(width: 4),
+        Expanded(
+          flex: 3,
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  song.name,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: isPlaying ? FontWeight.w600 : FontWeight.w400,
+                    color: isPlaying ? primary : null,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              _buildBadges(),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: Text(
+            song.author,
+            style: TextStyle(fontSize: 13, color: subColor),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: Text(
+            song.album.isEmpty ? '-' : song.album,
+            style: TextStyle(fontSize: 13, color: subColor),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 64,
+          child: Text(
+            formatSongDuration(song.timelen),
+            style: TextStyle(fontSize: 12, color: subColor),
+            textAlign: TextAlign.right,
+          ),
+        ),
+        SizedBox(width: 44, child: Center(child: _buildMoreButton(subColor))),
+      ],
+    );
+  }
+
+  Widget _buildMobileRow(Color primary, Color? subColor) {
+    return Row(
+      children: [
+        _buildIndex(primary, subColor),
+        const SizedBox(width: 6),
+        _SongCover(url: song.cover, size: 44),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                song.name,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                  color: isPlaying ? primary : null,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      song.author,
+                      style: TextStyle(fontSize: 12, color: subColor),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  _buildBadges(),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (showDurationOnMobile)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Text(
+              formatSongDuration(song.timelen),
+              style: TextStyle(fontSize: 11.5, color: subColor),
+            ),
+          ),
+        const SizedBox(width: 2),
+        _buildMoreButton(subColor),
+      ],
     );
   }
 }
 
-class ExpandText extends GetView {
+/// 可展开/收起的简介文本（按真实行高计算，修复固定像素高度裁出半行的问题）
+class ExpandText extends StatefulWidget {
   final String content;
   final TextStyle? style;
   final int numLines;
+
   const ExpandText({
     super.key,
     required this.content,
     this.style,
-    this.numLines = 3,
+    this.numLines = 2,
   });
-  final maxWidth = 950.0;
+
+  @override
+  State<ExpandText> createState() => _ExpandTextState();
+}
+
+class _ExpandTextState extends State<ExpandText> {
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
-    final maxHight = numLines * 16.0;
-    var fullIntro = false.obs;
+    final effectiveStyle = DefaultTextStyle.of(
+      context,
+    ).style.merge(widget.style);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final span = TextSpan(text: content);
-        final tp = TextPainter(text: span, textDirection: TextDirection.ltr);
-        tp.layout(maxWidth: constraints.maxWidth);
-        final nl = tp.computeLineMetrics().length;
-        if (nl > numLines) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Obx(
-                () => SizedBox(
-                  // make intro expandable
-                  height: fullIntro.value ? null : maxHight,
-                  width: MediaQuery.sizeOf(context).width > maxWidth
-                      ? maxWidth
-                      : MediaQuery.sizeOf(context).width - 32,
-                  child: SelectableText(
-                    content,
-                    textAlign: TextAlign.start,
-                    scrollBehavior: const ScrollBehavior().copyWith(
-                      scrollbars: false,
-                    ),
-                    scrollPhysics: NeverScrollableScrollPhysics(),
-                    // selectionHeightStyle: ui.BoxHeightStyle.max,
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width - 32;
+        final painter = TextPainter(
+          text: TextSpan(text: widget.content, style: effectiveStyle),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: maxWidth);
+        final hasOverflow =
+            painter.computeLineMetrics().length > widget.numLines;
+        final primary = Theme.of(context).colorScheme.primary;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.content,
+              style: widget.style,
+              maxLines: (_expanded || !hasOverflow) ? null : widget.numLines,
+              overflow: (_expanded || !hasOverflow)
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
+            ),
+            if (hasOverflow)
+              InkWell(
+                onTap: () => setState(() => _expanded = !_expanded),
+                borderRadius: BorderRadius.circular(4),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _expanded ? '收起'.tr : '展开'.tr,
+                        style: TextStyle(fontSize: 12, color: primary),
+                      ),
+                      Icon(
+                        _expanded
+                            ? Icons.expand_less_rounded
+                            : Icons.expand_more_rounded,
+                        size: 16,
+                        color: primary,
+                      ),
+                    ],
                   ),
                 ),
               ),
-              TextButton(
-                onPressed: () {
-                  fullIntro.value = !fullIntro.value;
-                },
-                child: Text(fullIntro.value ? '加载更少'.tr : '加载更多'.tr),
-              ),
-            ],
-          );
-        } else {
-          return SelectableText(
-            content,
-            textAlign: TextAlign.start,
-            scrollPhysics: NeverScrollableScrollPhysics(),
-            // selectionHeightStyle: ui.BoxHeightStyle.max,
-          );
-        }
+          ],
+        );
       },
     );
   }

@@ -21,9 +21,9 @@ void main() {
     final tempDir = await Directory.systemTemp.createTemp('kgm_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async => tempDir.path,
-    );
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall methodCall) async => tempDir.path,
+        );
     await GetStorage.init();
   });
 
@@ -39,10 +39,12 @@ void main() {
       Get.put(MusicController());
     }
     if (!Get.isRegistered<LocalRouterController>()) {
-      Get.put(LocalRouterController(
-        initialRoute: '/',
-        routes: {'/': (context) => const SizedBox.shrink()},
-      ));
+      Get.put(
+        LocalRouterController(
+          initialRoute: '/',
+          routes: {'/': (context) => const SizedBox.shrink()},
+        ),
+      );
     }
 
     final service = PlayHistoryService();
@@ -60,11 +62,7 @@ void main() {
 
   group('RecentlyPage Widget Tests', () {
     testWidgets('页面应该显示Tab栏', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
-        ),
-      );
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 验证Tab文字存在
@@ -74,11 +72,7 @@ void main() {
     });
 
     testWidgets('空状态应该显示提示文字', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
-        ),
-      );
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 验证空状态提示
@@ -86,11 +80,7 @@ void main() {
     });
 
     testWidgets('点击Tab应该切换内容', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
-        ),
-      );
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 点击"歌单"Tab
@@ -109,11 +99,7 @@ void main() {
     });
 
     testWidgets('点击编辑按钮应该进入编辑模式', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
-        ),
-      );
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 点击编辑按钮
@@ -128,11 +114,7 @@ void main() {
     });
 
     testWidgets('编辑模式下应该显示全选按钮', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
-        ),
-      );
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 进入编辑模式
@@ -146,46 +128,46 @@ void main() {
     testWidgets('有歌曲时应该显示歌曲列表', (WidgetTester tester) async {
       // 添加测试数据
       final service = PlayHistoryService();
-      await service.addSong(SongPlayHistory(
-        id: '1',
-        name: '测试歌曲',
-        cover: 'cover.jpg',
-        playTime: DateTime.now().millisecondsSinceEpoch,
-        hash: 'hash1',
-        author: '测试歌手',
-      ));
-      controller.loadHistory();
-
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
+      await service.addSong(
+        SongPlayHistory(
+          id: '1',
+          name: '测试歌曲',
+          cover: 'cover.jpg',
+          playTime: DateTime.now().millisecondsSinceEpoch,
+          hash: 'hash1',
+          author: '测试歌手',
         ),
       );
+      controller.loadHistory();
+
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 验证歌曲名称显示
       expect(find.text('测试歌曲'), findsOneWidget);
       expect(find.text('测试歌手'), findsOneWidget);
+
+      // 卸载组件树并推进时间以触发图片缓存清理定时器，避免测试结束残留 Timer
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 12));
     });
 
     testWidgets('有歌单时应该显示歌单列表', (WidgetTester tester) async {
       // 添加测试数据
       final service = PlayHistoryService();
-      await service.addPlaylist(PlaylistPlayHistory(
-        id: 'pl1',
-        name: '测试歌单',
-        cover: 'cover.jpg',
-        playTime: DateTime.now().millisecondsSinceEpoch,
-        nickname: '测试用户',
-        songCount: 10,
-      ));
-      controller.loadHistory();
-
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
+      await service.addPlaylist(
+        PlaylistPlayHistory(
+          id: 'pl1',
+          name: '测试歌单',
+          cover: 'cover.jpg',
+          playTime: DateTime.now().millisecondsSinceEpoch,
+          nickname: '测试用户',
+          songCount: 10,
         ),
       );
+      controller.loadHistory();
+
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 切换到歌单Tab
@@ -200,21 +182,19 @@ void main() {
     testWidgets('有专辑时应该显示专辑列表', (WidgetTester tester) async {
       // 添加测试数据
       final service = PlayHistoryService();
-      await service.addAlbum(AlbumPlayHistory(
-        id: 'album1',
-        name: '测试专辑',
-        cover: 'cover.jpg',
-        playTime: DateTime.now().millisecondsSinceEpoch,
-        singerName: '测试歌手',
-        songCount: 12,
-      ));
-      controller.loadHistory();
-
-      await tester.pumpWidget(
-        const GetMaterialApp(
-          home: RecentlyPage(),
+      await service.addAlbum(
+        AlbumPlayHistory(
+          id: 'album1',
+          name: '测试专辑',
+          cover: 'cover.jpg',
+          playTime: DateTime.now().millisecondsSinceEpoch,
+          singerName: '测试歌手',
+          songCount: 12,
         ),
       );
+      controller.loadHistory();
+
+      await tester.pumpWidget(const GetMaterialApp(home: RecentlyPage()));
       await tester.pumpAndSettle();
 
       // 切换到专辑Tab

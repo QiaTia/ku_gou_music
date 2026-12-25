@@ -13,6 +13,7 @@ class PasswordLogin extends StatefulWidget {
 class _PasswordLoginState extends State<PasswordLogin> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _passwordFocus = FocusNode();
   bool _isLoading = false;
   bool _obscurePassword = true;
 
@@ -20,15 +21,20 @@ class _PasswordLoginState extends State<PasswordLogin> {
   void dispose() {
     _usernameController.dispose();
     _passwordController.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
   Future<void> _handleLogin() async {
-    if (_usernameController.text.isEmpty || _passwordController.text.isEmpty) {
-      Get.showSnackbar(const GetSnackBar(
-        message: 'Please enter username and password',
-        duration: Duration(seconds: 2),
-      ));
+    if (_isLoading) return;
+    if (_usernameController.text.trim().isEmpty ||
+        _passwordController.text.isEmpty) {
+      Get.showSnackbar(
+        GetSnackBar(
+          message: '请输入账号和密码'.tr,
+          duration: const Duration(seconds: 2),
+        ),
+      );
       return;
     }
 
@@ -36,78 +42,82 @@ class _PasswordLoginState extends State<PasswordLogin> {
 
     try {
       final response = await loginByPassword(
-        username: _usernameController.text,
+        username: _usernameController.text.trim(),
         password: _passwordController.text,
       );
 
+      if (!mounted) return;
       if (response.body?['status'] == 1) {
         userInstance.setNewUser(response.body!['data'] ?? {});
         Get.back(result: true);
-        Get.showSnackbar(const GetSnackBar(
-          message: 'Login successful',
-          duration: Duration(seconds: 2),
-        ));
+        Get.showSnackbar(
+          GetSnackBar(message: '登录成功'.tr, duration: const Duration(seconds: 2)),
+        );
       } else {
-        Get.showSnackbar(GetSnackBar(
-          message: response.body?['error_msg'] ?? 'Login failed',
-          duration: const Duration(seconds: 2),
-        ));
+        Get.showSnackbar(
+          GetSnackBar(
+            message: (response.body?['error_msg'] ?? '').toString().isNotEmpty
+                ? response.body!['error_msg'].toString()
+                : '登录失败'.tr,
+            duration: const Duration(seconds: 2),
+          ),
+        );
       }
     } catch (e) {
-      Get.showSnackbar(GetSnackBar(
-        message: 'Error: ${e.toString()}',
-        duration: const Duration(seconds: 2),
-      ));
+      if (!mounted) return;
+      Get.showSnackbar(
+        GetSnackBar(message: 'Error: $e', duration: const Duration(seconds: 2)),
+      );
     } finally {
-      setState(() => _isLoading = false);
+      // 登录成功已返回上一页，避免对已卸载组件调用 setState
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildInputField(
           controller: _usernameController,
-          hint: 'Username / Phone',
+          hint: '用户名 / 手机号'.tr,
           icon: Icons.person_outline_rounded,
           keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.next,
+          onSubmitted: (_) => _passwordFocus.requestFocus(),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         _buildInputField(
           controller: _passwordController,
-          hint: 'Password',
+          focusNode: _passwordFocus,
+          hint: '登录密码'.tr,
           icon: Icons.lock_outline_rounded,
           obscureText: _obscurePassword,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _handleLogin(),
           suffixIcon: IconButton(
             icon: Icon(
               _obscurePassword
-                  ? Icons.visibility_off_rounded
-                  : Icons.visibility_rounded,
-              color: Colors.white.withValues(alpha: 0.6),
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+              color: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: 0.5),
               size: 20,
             ),
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             onPressed: () =>
                 setState(() => _obscurePassword = !_obscurePassword),
           ),
         ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: () {},
-            child: Text(
-              'Forgot password?',
-              style: TextStyle(
-                color: Colors.cyanAccent.withValues(alpha: 0.8),
-                fontSize: 12,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _buildLoginButton(),
+        const SizedBox(height: 24),
+        _buildLoginButton(primary),
       ],
     );
   }
@@ -116,147 +126,97 @@ class _PasswordLoginState extends State<PasswordLogin> {
     required TextEditingController controller,
     required String hint,
     required IconData icon,
+    FocusNode? focusNode,
     TextInputType? keyboardType,
+    TextInputAction? textInputAction,
+    ValueChanged<String>? onSubmitted,
     bool obscureText = false,
     Widget? suffixIcon,
   }) {
-    return Container(
-      height: 52,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: Colors.white.withValues(alpha: 0.08),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        obscureText: obscureText,
-        style: const TextStyle(color: Colors.white, fontSize: 15),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
-          prefixIcon:
-              Icon(icon, color: Colors.white.withValues(alpha: 0.6), size: 22),
-          suffixIcon: suffixIcon,
-          border: InputBorder.none,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final onSurface = theme.colorScheme.onSurface;
+    final borderColor = onSurface.withValues(alpha: 0.14);
+
+    return TextField(
+      controller: controller,
+      focusNode: focusNode,
+      keyboardType: keyboardType,
+      textInputAction: textInputAction,
+      onSubmitted: onSubmitted,
+      obscureText: obscureText,
+      style: TextStyle(color: onSurface, fontSize: 14.5),
+      decoration: InputDecoration(
+        hintText: hint,
+        isDense: true,
+        hintStyle: TextStyle(
+          color: onSurface.withValues(alpha: 0.4),
+          fontSize: 14,
+        ),
+        prefixIcon: Icon(
+          icon,
+          color: onSurface.withValues(alpha: 0.5),
+          size: 20,
+        ),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 44,
+          minHeight: 24,
+        ),
+        suffixIcon: suffixIcon,
+        filled: true,
+        fillColor: onSurface.withValues(alpha: 0.035),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor, width: 1),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: primary, width: 1.5),
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor, width: 1),
         ),
       ),
     );
   }
 
-  Widget _buildLoginButton() {
+  Widget _buildLoginButton(Color primary) {
     return SizedBox(
-      width: double.infinity,
-      height: 50,
-      child: ElevatedButton(
+      height: 48,
+      child: FilledButton(
         onPressed: _isLoading ? null : _handleLogin,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.transparent,
+        style: FilledButton.styleFrom(
+          backgroundColor: primary,
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          disabledBackgroundColor: primary.withValues(alpha: 0.5),
           elevation: 0,
-          padding: EdgeInsets.zero,
-        ),
-        child: Ink(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            gradient: LinearGradient(
-              colors: _isLoading
-                  ? [
-                      Colors.grey.withValues(alpha: 0.4),
-                      Colors.grey.withValues(alpha: 0.3),
-                    ]
-                  : [
-                      Colors.purpleAccent.withValues(alpha: 0.85),
-                      Colors.blueAccent.withValues(alpha: 0.85),
-                    ],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.purpleAccent
-                    .withValues(alpha: _isLoading ? 0.1 : 0.3),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Center(
-            child: _isLoading
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                    ),
-                  )
-                : const Text(
-                    'Sign In',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 1,
-                    ),
-                  ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildSocialLogin() {
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-                child: Divider(color: Colors.white.withValues(alpha: 0.2))),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'OR',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.4),
-                  fontSize: 11,
-                  letterSpacing: 2,
+        child: _isLoading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : Text(
+                '登录'.tr,
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1,
                 ),
               ),
-            ),
-            Expanded(
-                child: Divider(color: Colors.white.withValues(alpha: 0.2))),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _buildSocialButton(
-                Icons.wechat_rounded, Colors.green.withValues(alpha: 0.9)),
-            const SizedBox(width: 18),
-            _buildSocialButton(Icons.apple_rounded, Colors.white),
-            const SizedBox(width: 18),
-            _buildSocialButton(
-                Icons.phone_android_rounded, Colors.cyanAccent.withValues(alpha: 0.9)),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSocialButton(IconData icon, Color color) {
-    return Container(
-      width: 46,
-      height: 46,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.1),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
       ),
-      child: Icon(icon, color: color, size: 22),
     );
   }
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,20 @@ import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/views/home/pc/recently/recently.controller.dart';
+import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
+    show SongItemStruct;
+
+/// 避免单测环境触发真实 just_audio 平台通道与网络请求
+class _FakeAudioService extends AudioService {
+  @override
+  Future<void> setPlaylist(List<SongItemStruct> songs, {int index = 0}) async {}
+
+  @override
+  Future<bool> playSongAtIndex(int index) async => false;
+
+  @override
+  Future<void> play() async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -18,9 +33,9 @@ void main() {
     final tempDir = await Directory.systemTemp.createTemp('kgm_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async => tempDir.path,
-    );
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall methodCall) async => tempDir.path,
+        );
     try {
       await GetStorage.init();
     } catch (_) {
@@ -37,7 +52,7 @@ void main() {
       Get.put(SongCacheService());
     }
     if (!Get.isRegistered<MusicController>()) {
-      Get.put(AudioService());
+      Get.put<AudioService>(_FakeAudioService());
       Get.put(MusicController());
     }
 
@@ -130,22 +145,26 @@ void main() {
     test('selectAll 应该选中所有歌曲', () async {
       // 先添加一些歌曲
       final service = PlayHistoryService();
-      await service.addSong(SongPlayHistory(
-        id: '1',
-        name: '歌曲1',
-        cover: 'cover1.jpg',
-        playTime: 1000,
-        hash: 'hash1',
-        author: '歌手1',
-      ));
-      await service.addSong(SongPlayHistory(
-        id: '2',
-        name: '歌曲2',
-        cover: 'cover2.jpg',
-        playTime: 2000,
-        hash: 'hash2',
-        author: '歌手2',
-      ));
+      await service.addSong(
+        SongPlayHistory(
+          id: '1',
+          name: '歌曲1',
+          cover: 'cover1.jpg',
+          playTime: 1000,
+          hash: 'hash1',
+          author: '歌手1',
+        ),
+      );
+      await service.addSong(
+        SongPlayHistory(
+          id: '2',
+          name: '歌曲2',
+          cover: 'cover2.jpg',
+          playTime: 2000,
+          hash: 'hash2',
+          author: '歌手2',
+        ),
+      );
 
       controller.loadHistory();
       controller.selectAll();
@@ -163,14 +182,16 @@ void main() {
 
     test('isAllSelected 应该正确判断', () async {
       final service = PlayHistoryService();
-      await service.addSong(SongPlayHistory(
-        id: '1',
-        name: '歌曲1',
-        cover: 'cover1.jpg',
-        playTime: 1000,
-        hash: 'hash1',
-        author: '歌手1',
-      ));
+      await service.addSong(
+        SongPlayHistory(
+          id: '1',
+          name: '歌曲1',
+          cover: 'cover1.jpg',
+          playTime: 1000,
+          hash: 'hash1',
+          author: '歌手1',
+        ),
+      );
 
       controller.loadHistory();
       expect(controller.isAllSelected, false);
@@ -183,22 +204,26 @@ void main() {
   group('RecentlyController - 删除操作', () {
     test('deleteSelected 应该删除选中的歌曲', () async {
       final service = PlayHistoryService();
-      await service.addSong(SongPlayHistory(
-        id: '1',
-        name: '歌曲1',
-        cover: 'cover1.jpg',
-        playTime: 1000,
-        hash: 'hash1',
-        author: '歌手1',
-      ));
-      await service.addSong(SongPlayHistory(
-        id: '2',
-        name: '歌曲2',
-        cover: 'cover2.jpg',
-        playTime: 2000,
-        hash: 'hash2',
-        author: '歌手2',
-      ));
+      await service.addSong(
+        SongPlayHistory(
+          id: '1',
+          name: '歌曲1',
+          cover: 'cover1.jpg',
+          playTime: 1000,
+          hash: 'hash1',
+          author: '歌手1',
+        ),
+      );
+      await service.addSong(
+        SongPlayHistory(
+          id: '2',
+          name: '歌曲2',
+          cover: 'cover2.jpg',
+          playTime: 2000,
+          hash: 'hash2',
+          author: '歌手2',
+        ),
+      );
 
       controller.loadHistory();
       controller.selectedIds.add('1');
@@ -211,14 +236,16 @@ void main() {
 
     test('clearCurrentTab 应该清空当前Tab的所有记录', () async {
       final service = PlayHistoryService();
-      await service.addSong(SongPlayHistory(
-        id: '1',
-        name: '歌曲1',
-        cover: 'cover1.jpg',
-        playTime: 1000,
-        hash: 'hash1',
-        author: '歌手1',
-      ));
+      await service.addSong(
+        SongPlayHistory(
+          id: '1',
+          name: '歌曲1',
+          cover: 'cover1.jpg',
+          playTime: 1000,
+          hash: 'hash1',
+          author: '歌手1',
+        ),
+      );
 
       controller.loadHistory();
       expect(controller.songHistory.isNotEmpty, true);
@@ -229,24 +256,32 @@ void main() {
   });
 
   group('RecentlyController - 播放操作', () {
-    test('playSong 应该将歌曲移到最前面', () async {
+    testWidgets('playSong 应该将歌曲移到最前面', (tester) async {
+      // 挂载 GetMaterialApp 提供 Overlay，确保播放失败时的 Get.snackbar 不报错
+      await tester.pumpWidget(
+        const GetMaterialApp(home: Scaffold(body: SizedBox())),
+      );
       final service = PlayHistoryService();
-      await service.addSong(SongPlayHistory(
-        id: '1',
-        name: '歌曲1',
-        cover: 'cover1.jpg',
-        playTime: 1000,
-        hash: 'hash1',
-        author: '歌手1',
-      ));
-      await service.addSong(SongPlayHistory(
-        id: '2',
-        name: '歌曲2',
-        cover: 'cover2.jpg',
-        playTime: 2000,
-        hash: 'hash2',
-        author: '歌手2',
-      ));
+      await service.addSong(
+        SongPlayHistory(
+          id: '1',
+          name: '歌曲1',
+          cover: 'cover1.jpg',
+          playTime: 1000,
+          hash: 'hash1',
+          author: '歌手1',
+        ),
+      );
+      await service.addSong(
+        SongPlayHistory(
+          id: '2',
+          name: '歌曲2',
+          cover: 'cover2.jpg',
+          playTime: 2000,
+          hash: 'hash2',
+          author: '歌手2',
+        ),
+      );
 
       controller.loadHistory();
       // 初始顺序: 2, 1
@@ -254,9 +289,12 @@ void main() {
 
       // 播放歌曲1，应该移到最前面
       await controller.playSong(controller.songHistory.last);
+      await tester.pump();
 
       // 顺序应该变为: 1, 2
       expect(controller.songHistory.first.id, '1');
+      Get.closeAllSnackbars();
+      await tester.pump(const Duration(seconds: 3));
     });
   });
 }

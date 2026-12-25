@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/views/music/player_screen.dart';
-import 'package:ku_gou_music/widgets/rotating_album_cover.dart';
+import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 /// 液态玻璃风格悬浮 TabBar
 ///
 /// 参考样式：胶囊形磨砂玻璃底栏，内部选项卡为固定宽度（选中不会变宽），
-/// 右侧为当前播放歌曲的旋转封面组件，与左侧选项卡垂直居中对齐。
+/// 右侧为当前播放歌曲的封面按钮（与播放页封面共享 Hero），与左侧选项卡垂直居中对齐。
 class LiquidGlassBottomBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -246,7 +246,12 @@ class _AlbumCoverButton extends StatelessWidget {
                 child: SizedBox(
                   width: size - 8,
                   height: size - 8,
-                  child: RotatingAlbumCover(musicController: controller),
+                  child: Obx(
+                    () => PlayerArtworkHero(
+                      radius: (size - 8) / 2,
+                      imageUrl: controller.currentSong?.cover ?? '',
+                    ),
+                  ),
                 ),
               ),
             ),
