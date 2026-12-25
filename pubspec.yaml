@@ -73,6 +73,13 @@ dependencies:
 dependency_overrides:
   flutter_cache_manager:
     path: third_party/flutter_cache_manager
+  # 以下插件上游未提供 SwiftPM 清单，本地补 Package.swift 以支持全量 SPM（Darwin 端 media_kit 仅作空实现）:
+  system_tray:
+    path: third_party/system_tray
+  media_kit_video:
+    path: third_party/media_kit_video
+  media_kit_native_event_loop:
+    path: third_party/media_kit_native_event_loop
 
 dev_dependencies:
   flutter_test:
