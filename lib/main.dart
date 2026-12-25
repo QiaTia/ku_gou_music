@@ -34,14 +34,11 @@ class DesktopScrollBehavior extends MaterialScrollBehavior {
 
 void main() async {
 
-  // video_player 官方插件不支持 Windows 桌面，接入 media_kit 后端
-  // （必须在使用 VideoPlayerController 之前初始化）
+  // video_player 官方插件不支持 Windows 桌面，仅 Windows 接入 media_kit 后端
+  // Android / iOS / macOS 使用 video_player 官方实现（无需 libmpv.so，
+  // 否则会在 runApp 前因缺少 media_kit 原生库导致启动中断、卡在首屏）
   VideoPlayerMediaKit.ensureInitialized(
-    android: true,
-    iOS: true,
-    macOS: true,
     windows: true,
-    linux: true,
   );
 
   // 1. 初始化后台播放 (必须在 runApp 之前)

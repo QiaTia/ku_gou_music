@@ -54,6 +54,22 @@ flutter build windows          # Windows
 flutter build macos            # macOS
 ```
 
+## build
+
+Optimize package size where target platform!
+
+```sh
+flutter build apk --target-platform android-arm,android-arm64,android-x64 --split-per-abi
+```
+Optimize package size where confuse code !
+```sh
+flutter build apk --obfuscate --split-debug-info=debugInfo
+```
+Recommended
+```sh
+flutter build apk --obfuscate --split-debug-info=debugInfo --target-platform android-arm64 --split-per-abi
+```
+
 应用启动时会自动向酷狗网关完成设备注册（`register_dev`）获取 `dfid`，无需手动配置。
 
 ## 🧪 测试
