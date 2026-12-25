@@ -692,7 +692,12 @@ void main() {
     expect(find.text('魔杰座曲目2'), findsOneWidget);
     expect(find.text('共 2 首'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byIcon(Icons.close_rounded),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('魔杰座曲目1'), findsNothing);
 
@@ -739,6 +744,130 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('周同名曲'), findsNothing); // richMode 下为晴天
     expect(find.text('晴天'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _flushCacheTimers(tester);
+  });
+
+  testWidgets('320/360/420 窄窗口下输入框提示单行不裁切且 6 个分类 Tab 完整可见可点', (tester) async {
+    adapter.richMode = true;
+    final router = await pumpSearchApp(tester, theme: ThemeData.dark());
+    router.navigateTo('/search', {'initialKeyword': '周'});
+    await tester.pumpAndSettle();
+
+    final overflowMessages = <String>[];
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      overflowMessages.add(details.exception.toString());
+      originalOnError?.call(details);
+    };
+    addTearDown(() => FlutterError.onError = originalOnError);
+
+    for (final themeMode in [ThemeMode.light, ThemeMode.dark]) {
+      for (final width in [320.0, 360.0, 420.0]) {
+        tester.view.physicalSize = Size(width, 760);
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          GetMaterialApp(
+            themeMode: themeMode,
+            theme: ThemeData.light(),
+            darkTheme: ThemeData.dark(),
+            home: const SearchPage(initialKeyword: '周'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 提示文本只单行省略不换行，几何高度收在 TextField 内部
+        final hintFinder = find.text('搜索歌曲、歌手、歌单...');
+        expect(hintFinder, findsOneWidget);
+        final hintText = tester.widget<Text>(hintFinder);
+        expect(hintText.maxLines, 1);
+        expect(hintText.softWrap, isFalse);
+        expect(hintText.overflow, TextOverflow.ellipsis);
+
+        // TextField 外层容器（输入框背景框）与前后按钮严格同高、中心线重合
+        final fieldRect = tester.getRect(
+          find.byKey(const ValueKey('searchPageInput')),
+        );
+        final inputBoxRect = tester.getRect(
+          find.byKey(const ValueKey('titleSearchFieldBox')),
+        );
+        expect(fieldRect.height, closeTo(40, 0.1));
+        final backRect = tester.getRect(
+          find.byKey(const ValueKey('searchPageBackButton')),
+        );
+        final settingsIconButton = find.ancestor(
+          of: find.byIcon(Icons.settings_outlined),
+          matching: find.byType(IconButton),
+        );
+        final settingsRect = tester.getRect(settingsIconButton);
+        expect(inputBoxRect.height, closeTo(40, 0.1));
+        expect(backRect.height, closeTo(40, 0.1));
+        expect(settingsRect.height, closeTo(40, 0.1));
+        expect(inputBoxRect.center.dy, closeTo(backRect.center.dy, 0.5));
+        expect(settingsRect.center.dy, closeTo(backRect.center.dy, 0.5));
+
+        // 框内放大镜、返回箭头、设置齿轮三个图标同为 20px 且垂直中心一致
+        final prefixIconRect = tester.getRect(
+          find.byIcon(Icons.search_rounded).first,
+        );
+        final backIconRect = tester.getRect(find.byIcon(Icons.arrow_back));
+        final settingsIconRect = tester.getRect(
+          find.byIcon(Icons.settings_outlined),
+        );
+        expect(prefixIconRect.size, const Size(20, 20));
+        expect(backIconRect.size, const Size(20, 20));
+        expect(settingsIconRect.size, const Size(20, 20));
+        expect(prefixIconRect.center.dy, closeTo(inputBoxRect.center.dy, 0.5));
+
+        final hintRect = tester.getRect(hintFinder);
+        expect(hintRect.height, lessThan(22));
+        expect(hintRect.center.dy, closeTo(inputBoxRect.center.dy, 1.0));
+        expect(hintRect.top, greaterThanOrEqualTo(inputBoxRect.top));
+        expect(hintRect.bottom, lessThanOrEqualTo(inputBoxRect.bottom));
+        expect(hintRect.right, lessThanOrEqualTo(inputBoxRect.right));
+
+        // 6 个分类 Tab 无需横向滑动直接可点
+        for (var i = 0; i < 6; i++) {
+          final tabKey = find.byKey(ValueKey<String>('searchTab_$i'));
+          final rect = tester.getRect(tabKey);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(width));
+          await tester.tap(tabKey);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+      }
+    }
+
+    expect(
+      overflowMessages.where((m) => m.contains('overflowed')).toList(),
+      isEmpty,
+      reason: overflowMessages.join('\n'),
+    );
+    await _flushCacheTimers(tester);
+  });
+
+  testWidgets('点击搜索框清空按钮回到搜索历史页', (tester) async {
+    adapter.richMode = true;
+    final router = await pumpSearchApp(tester);
+    router.navigateTo('/search', {'initialKeyword': '周'});
+    await tester.pumpAndSettle();
+    expect(find.text('搜索历史'), findsNothing);
+
+    final clearIcon = find.descendant(
+      of: find.byKey(const ValueKey('searchPageInput')),
+      matching: find.byIcon(Icons.close_rounded),
+    );
+    expect(clearIcon, findsOneWidget);
+    await tester.tap(clearIcon);
+    await tester.pumpAndSettle();
+
+    expect(find.text('输入关键词开始搜索'), findsOneWidget);
+    expect(find.text('搜索历史'), findsOneWidget);
+    // 搜索框文本也已清空，输入框中无残留关键词
+    final tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.controller?.text, isEmpty);
     expect(tester.takeException(), isNull);
     await _flushCacheTimers(tester);
   });

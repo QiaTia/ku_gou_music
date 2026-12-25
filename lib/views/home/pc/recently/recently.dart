@@ -198,7 +198,7 @@ class _RecentlyHeader extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       if (editing) ...[
-                        TextButton(
+                        _HeaderEditButton(
                           onPressed: count == 0
                               ? null
                               : () {
@@ -208,13 +208,23 @@ class _RecentlyHeader extends StatelessWidget {
                                     controller.selectAll();
                                   }
                                 },
-                          child: Text(
-                            controller.isAllSelected ? '取消全选'.tr : '全选'.tr,
-                          ),
+                          label: controller.isAllSelected ? '取消全选'.tr : '全选'.tr,
                         ),
-                        TextButton(
+                        _HeaderEditButton(
+                          key: const ValueKey('recentlyHeaderDeleteButton'),
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: controller.selectedIds.isEmpty
+                              ? null
+                              : () => confirmDeleteRecentlySelected(
+                                  context,
+                                  controller,
+                                ),
+                          label: '删除'.tr,
+                        ),
+                        _HeaderEditButton(
                           onPressed: controller.exitEditMode,
-                          child: Text('完成'.tr),
+                          label: '完成'.tr,
                         ),
                       ] else ...[
                         if (showSearchField) ...[
@@ -775,39 +785,83 @@ class _SelectableCardWrapper extends StatelessWidget {
   }
 }
 
-/// 编辑模式底部操作条：位于布局流内不遮挡列表，避开移动端悬浮底栏
+/// 页头编辑态紧凑操作按钮（在 320px 窄屏也能与标题同行放下）
+class _HeaderEditButton extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final Color? color;
+  final VoidCallback? onPressed;
+
+  const _HeaderEditButton({
+    super.key,
+    required this.label,
+    this.icon,
+    this.color,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextButton.styleFrom(
+      foregroundColor: color,
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    if (icon != null) {
+      return TextButton.icon(
+        onPressed: onPressed,
+        style: style,
+        icon: Icon(icon, size: 16),
+        label: Text(label, style: const TextStyle(fontSize: 13)),
+      );
+    }
+    return TextButton(
+      onPressed: onPressed,
+      style: style,
+      child: Text(label, style: const TextStyle(fontSize: 13)),
+    );
+  }
+}
+
+/// 删除当前选中项的确认弹窗（页头删除按钮与底部操作条共用）
+Future<void> confirmDeleteRecentlySelected(
+  BuildContext context,
+  RecentlyController controller,
+) async {
+  final count = controller.selectedIds.length;
+  if (count == 0) {
+    Get.snackbar('提示'.tr, '请先选择要删除的项目'.tr);
+    return;
+  }
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('确认删除'.tr),
+      content: Text('确定要删除选中的 @count 个项目吗？'.trParams({'count': '$count'})),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text('取消'.tr),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          style: TextButton.styleFrom(foregroundColor: Colors.red),
+          child: Text('删除'.tr),
+        ),
+      ],
+    ),
+  );
+  if (confirmed == true) await controller.deleteSelected();
+}
+
+/// 编辑模式底部操作条：位于布局流内不遮挡列表，避开移动端悬浮底栏与桌面播放条
 class _BottomEditBar extends StatelessWidget {
   final RecentlyController controller;
 
   const _BottomEditBar({required this.controller});
-
-  Future<void> _confirmDelete(BuildContext context) async {
-    final count = controller.selectedIds.length;
-    if (count == 0) {
-      Get.snackbar('提示'.tr, '请先选择要删除的项目'.tr);
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('确认删除'.tr),
-        content: Text('确定要删除选中的 @count 个项目吗？'.trParams({'count': '$count'})),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('取消'.tr),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: Text('删除'.tr),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await controller.deleteSelected();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -824,7 +878,10 @@ class _BottomEditBar extends StatelessWidget {
           isCompact ? 12 : 24,
           0,
           isCompact ? 12 : 24,
-          isCompact ? DiscoverLayout.mobileTabBarHeight + 8 : 12,
+          // 桌面壳层内容延伸到底部播放条下方，需让出整条播放条高度避免遮挡删除按钮
+          isCompact
+              ? DiscoverLayout.mobileTabBarHeight + 8
+              : DiscoverLayout.desktopBottomInset,
         ),
         child: SafeArea(
           top: false,
@@ -872,7 +929,8 @@ class _BottomEditBar extends StatelessWidget {
                   const SizedBox(width: 4),
                   FilledButton.tonalIcon(
                     onPressed: hasSelection
-                        ? () => _confirmDelete(context)
+                        ? () =>
+                              confirmDeleteRecentlySelected(context, controller)
                         : null,
                     style: FilledButton.styleFrom(
                       foregroundColor: Colors.red,

@@ -7,6 +7,7 @@ import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 import 'playlist.controller.dart';
@@ -77,6 +78,66 @@ String formatPlayCount(int count) {
 String cleanIntro(String raw) =>
     stripHtmlTags(raw).replaceAll(RegExp(r'\s+'), ' ').trim();
 
+/// 播放请求代数：快速连点只让最后一次播放请求真正生效
+int _playlistPlayGeneration = 0;
+bool _openingPlayerRoute = false;
+
+/// 立即同步跳转播放页；同帧连点或已在播放页时不重复入栈
+void _openPlayerImmediately() {
+  if (Get.currentRoute == '/player' || _openingPlayerRoute) return;
+  _openingPlayerRoute = true;
+  try {
+    Get.toNamed('/player', preventDuplicates: true);
+  } finally {
+    // Get.toNamed 内部同步执行 Navigator.push；下一微任务释放同帧连点锁即可
+    Future.microtask(() => _openingPlayerRoute = false);
+  }
+}
+
+/// 立即打开播放页，并在后台完成队列设置、取址与播放
+///
+/// 旧实现把 Get.toNamed('/player') 放在网络取址与播放器锁 await 之后且无 try/catch：
+/// 慢响应时页面迟迟不动引发连点、异常时直接不跳、迟到响应还可能重复 push。
+/// 这里点击当帧就 push 播放页，setPlaylist 同步写入目标索引的 currentSong，
+/// 后续失败留在播放页内给出原因提示，不再出现「点了不跳 / 跳好几次」。
+void startPlaylistPlaybackAndOpenPlayer({
+  required MusicController musicController,
+  required List<SongItemStruct> songs,
+  required int startIndex,
+}) {
+  if (songs.isEmpty || startIndex < 0 || startIndex >= songs.length) return;
+  final requestId = ++_playlistPlayGeneration;
+
+  _openPlayerImmediately();
+
+  unawaited(() async {
+    try {
+      await musicController.loadPlaylistMusic(songs, index: startIndex);
+      if (requestId != _playlistPlayGeneration) return;
+      final ok = await musicController.playSong(startIndex);
+      if (requestId != _playlistPlayGeneration) return;
+      if (ok) {
+        await musicController.audioService.play();
+      } else {
+        final songName = songs[startIndex].name;
+        Get.snackbar(
+          '无法播放'.tr,
+          musicController.audioService.lastUrlError ??
+              '《@name》暂时无法播放'.trParams({'name': songName}),
+          snackPosition: SnackPosition.BOTTOM,
+        );
+      }
+    } catch (e) {
+      if (requestId != _playlistPlayGeneration) return;
+      Get.snackbar(
+        '播放失败'.tr,
+        '无法播放该歌曲，请稍后重试'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    }
+  }());
+}
+
 class PlaylistScreen extends StatefulWidget {
   final String id;
   final String name;
@@ -137,22 +198,25 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       );
       return;
     }
-    final historyService = PlayHistoryService();
-    await historyService.addPlaylist(
-      PlaylistPlayHistory(
-        id: widget.id,
-        name: _title,
-        cover: widget.pic,
-        playTime: DateTime.now().millisecondsSinceEpoch,
-        intro: controller.playListInfo.value.intro,
+    unawaited(
+      PlayHistoryService().addPlaylist(
+        PlaylistPlayHistory(
+          id: widget.id,
+          name: _title,
+          cover: widget.pic,
+          playTime: DateTime.now().millisecondsSinceEpoch,
+          intro: controller.playListInfo.value.intro,
+          songCount: songs.length,
+        ),
       ),
     );
 
     controller.resetSort();
-    await musicController.loadPlaylistMusic(songs);
-    await musicController.playSong(0);
-    musicController.audioService.play();
-    Get.toNamed('/player');
+    startPlaylistPlaybackAndOpenPlayer(
+      musicController: musicController,
+      songs: songs,
+      startIndex: 0,
+    );
   }
 
   void _toggleFavorite() =>
@@ -890,12 +954,13 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
     super.dispose();
   }
 
-  Future<void> _playAt(List<SongItemStruct> list, int index) async {
+  void _playAt(List<SongItemStruct> list, int index) {
     if (index < 0 || index >= list.length) return;
-    await musicController.loadPlaylistMusic(list);
-    await musicController.playSong(index);
-    musicController.audioService.play();
-    Get.toNamed('/player');
+    startPlaylistPlaybackAndOpenPlayer(
+      musicController: musicController,
+      songs: list,
+      startIndex: index,
+    );
   }
 
   void _showSongOptions(

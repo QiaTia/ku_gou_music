@@ -15,6 +15,7 @@ import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';
+import 'package:ku_gou_music/views/home/pc/ranking/ranking_layout.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
     show SongItemStruct;
 import 'package:ku_gou_music/views/playlist/playlist.dart'
@@ -130,97 +131,124 @@ class _SearchPageState extends State<SearchPage> {
     super.dispose();
   }
 
+  static double sidePadding(BuildContext context) =>
+      DiscoverLayout.isCompact(context) ? 14.0 : 24.0;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isNarrow = MediaQuery.sizeOf(context).width < 640;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: TitleBar(
-        actions: const [],
-        showBackButton: true,
-        onBack: () => Get.back(),
-        searchField: Obx(
-          () => TitleSearchField(
-            hintText: '搜索歌曲、歌手、歌单...'.tr,
-            initialKeyword: controller.keyword.value.isEmpty
-                ? (widget.initialKeyword ?? '')
-                : controller.keyword.value,
-            width: isNarrow ? 220 : 420,
-            onSubmitted: (kw) {
-              FocusManager.instance.primaryFocus?.unfocus();
-              controller.search(kw);
-            },
-          ),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildHeader(context),
+            Expanded(
+              child: Obx(() {
+                if (controller.keyword.value.isEmpty) {
+                  return _buildEmptyWidget();
+                }
+                if (controller.isFailed.value) {
+                  return _buildErrorWidget();
+                }
+                return _buildTabContent();
+              }),
+            ),
+          ],
         ),
       ),
-      body: Obx(() {
-        if (controller.keyword.value.isEmpty) {
-          return _buildEmptyWidget();
-        }
-        if (controller.isFailed.value) {
-          return _buildErrorWidget();
-        }
-        return _buildTabContent();
-      }),
     );
   }
 
-  // ==================== 顶栏 Tab ====================
+  // ==================== 顶栏与分类 Tab ====================
 
-  SliverPersistentHeader _pinnedTabBar() {
-    return SliverPersistentHeader(
-      pinned: true,
-      delegate: _TabBarSliverDelegate(child: _buildTabBar()),
-    );
-  }
+  Widget _buildHeader(BuildContext context) {
+    final theme = Theme.of(context);
+    final isCompact = DiscoverLayout.isCompact(context);
+    final side = sidePadding(context);
+    final onSurface = theme.colorScheme.onSurface;
 
-  Widget _buildTabBar() {
-    final scheme = Theme.of(context).colorScheme;
-    final tabs = search_ctrl.SearchController.tabs;
-    return SizedBox(
-      height: 48,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-        itemCount: tabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 10),
-        itemBuilder: (context, index) {
-          final label = tabs[index]['label']!;
-          return Obx(() {
-            final selected = controller.selectedTabIndex.value == index;
-            return Material(
-              color: selected
-                  ? scheme.primary
-                  : scheme.onSurface.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(20),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => controller.selectTab(index),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Center(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: selected
-                            ? scheme.onPrimary
-                            : scheme.onSurface.withValues(alpha: 0.78),
-                      ),
+    return Obx(() {
+      final keyword = controller.keyword.value;
+      return Container(
+        decoration: BoxDecoration(
+          color: theme.scaffoldBackgroundColor,
+          border: Border(
+            bottom: BorderSide(color: onSurface.withValues(alpha: 0.06)),
+          ),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          side,
+          isCompact ? 10 : 14,
+          side,
+          isCompact ? 10 : 12,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 40,
+              child: Row(
+                children: [
+                  IconButton(
+                    key: const ValueKey('searchPageBackButton'),
+                    onPressed: () => Get.back(),
+                    tooltip: '返回'.tr,
+                    padding: EdgeInsets.zero,
+                    iconSize: 20,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    splashRadius: 18,
+                    icon: Icon(
+                      Icons.arrow_back,
+                      color: onSurface.withValues(alpha: 0.85),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TitleSearchField(
+                      key: const ValueKey('searchPageInput'),
+                      hintText: '搜索歌曲、歌手、歌单...'.tr,
+                      initialKeyword: keyword,
+                      width: double.infinity,
+                      onChanged: (value) {
+                        if (value.trim().isEmpty &&
+                            controller.keyword.value.isNotEmpty) {
+                          controller.reset();
+                        }
+                      },
+                      onSubmitted: (kw) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        controller.search(kw);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  DiscoverHeaderActionButton(
+                    icon: Icons.settings_outlined,
+                    tooltip: '设置'.tr,
+                    size: 40,
+                    iconSize: 20,
+                    onTap: () => Get.toNamed('/settings'),
+                  ),
+                ],
               ),
-            );
-          });
-        },
-      ),
-    );
+            ),
+            if (keyword.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _SearchCategoryBar(controller: controller),
+            ],
+          ],
+        ),
+      );
+    });
   }
 
   // ==================== 空态 / 历史 / 错误 ====================
@@ -229,75 +257,109 @@ class _SearchPageState extends State<SearchPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final secondary = scheme.onSurface.withValues(alpha: 0.55);
+    final side = sidePadding(context);
 
     return Obx(() {
-      final history = controller.searchHistory;
+      final history = controller.searchHistory.toList();
       return CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 18, side, 36),
+            sliver: SliverToBoxAdapter(
+              child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 76,
-                        height: 76,
-                        decoration: BoxDecoration(
-                          color: scheme.primary.withValues(alpha: 0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.search_rounded,
-                          size: 36,
-                          color: scheme.primary,
-                        ),
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Container(
+                    padding: EdgeInsets.all(
+                      DiscoverLayout.isCompact(context) ? 16 : 24,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DiscoverLayout.panelColor(context),
+                      borderRadius: BorderRadius.circular(
+                        DiscoverLayout.panelRadius,
                       ),
-                      const SizedBox(height: 20),
-                      Text(
-                        '输入关键词开始搜索'.tr,
-                        style: TextStyle(fontSize: 15, color: secondary),
+                      border: Border.fromBorderSide(
+                        DiscoverLayout.panelBorder(context),
                       ),
-                      if (history.isNotEmpty) ...[
-                        const SizedBox(height: 36),
-                        Row(
-                          children: [
-                            Text(
-                              '搜索历史'.tr,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onSurface,
-                              ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 64,
+                            height: 64,
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.1),
+                              shape: BoxShape.circle,
                             ),
-                            const Spacer(),
-                            TextButton.icon(
-                              onPressed: controller.clearHistory,
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                size: 17,
-                                color: secondary,
-                              ),
-                              label: Text(
-                                '清空'.tr,
+                            child: Icon(
+                              Icons.search_rounded,
+                              size: 30,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          '输入关键词开始搜索'.tr,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface.withValues(alpha: 0.75),
+                          ),
+                        ),
+                        if (history.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          Divider(
+                            height: 1,
+                            color: scheme.onSurface.withValues(alpha: 0.06),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              Text(
+                                '搜索历史'.tr,
                                 style: TextStyle(
-                                  fontSize: 13,
-                                  color: secondary,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface.withValues(
+                                    alpha: 0.88,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
+                              const Spacer(),
+                              TextButton.icon(
+                                onPressed: controller.clearHistory,
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: secondary,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                icon: Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 16,
+                                  color: secondary,
+                                ),
+                                label: Text(
+                                  '清空'.tr,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: secondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               for (final item in history)
                                 _HistoryChip(
@@ -308,9 +370,9 @@ class _SearchPageState extends State<SearchPage> {
                                 ),
                             ],
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -322,28 +384,20 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildErrorWidget() {
-    final scheme = Theme.of(context).colorScheme;
+    final side = sidePadding(context);
     return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        _pinnedTabBar(),
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.cloud_off_rounded,
-                size: 52,
-                color: scheme.onSurface.withValues(alpha: 0.4),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                '搜索失败'.tr,
-                style: TextStyle(fontSize: 16, color: scheme.onSurface),
-              ),
-              const SizedBox(height: 14),
-              FilledButton.tonal(
-                onPressed: () {
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, 12, side, 32),
+          sliver: SliverToBoxAdapter(
+            child: SizedBox(
+              height: 320,
+              child: DiscoverStateView(
+                icon: Icons.cloud_off_rounded,
+                title: '搜索失败'.tr,
+                actionLabel: '重试'.tr,
+                onAction: () {
                   final index = controller.selectedTabIndex.value;
                   if (index > 0) {
                     controller.searchByType(
@@ -353,9 +407,8 @@ class _SearchPageState extends State<SearchPage> {
                     controller.search(controller.keyword.value);
                   }
                 },
-                child: Text('重试'.tr),
               ),
-            ],
+            ),
           ),
         ),
       ],
@@ -363,47 +416,44 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildNoDataSliver(String message) {
-    final scheme = Theme.of(context).colorScheme;
-    return SliverFillRemaining(
-      hasScrollBody: false,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.music_off_rounded,
-              size: 44,
-              color: scheme.onSurface.withValues(alpha: 0.3),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              style: TextStyle(
-                fontSize: 14,
-                color: scheme.onSurface.withValues(alpha: 0.55),
-              ),
-            ),
-          ],
+    final side = sidePadding(context);
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: side),
+      sliver: SliverToBoxAdapter(
+        child: SizedBox(
+          height: 280,
+          child: DiscoverStateView(
+            icon: Icons.search_off_rounded,
+            title: message,
+          ),
         ),
       ),
     );
   }
 
   List<Widget> _skeletonSlivers() {
-    final scheme = Theme.of(context).colorScheme;
-    final blockColor = scheme.onSurface.withValues(alpha: 0.06);
+    final blockColor = discoverSkeletonColor(context);
+    final side = sidePadding(context);
     return [
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        padding: EdgeInsets.fromLTRB(side, 14, side, 0),
         sliver: SliverList(
           delegate: SliverChildBuilderDelegate((context, index) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: DiscoverLayout.panelColor(context),
+                borderRadius: BorderRadius.circular(DiscoverLayout.panelRadius),
+                border: Border.fromBorderSide(
+                  DiscoverLayout.panelBorder(context),
+                ),
+              ),
               child: Row(
                 children: [
                   Container(
-                    width: 48,
-                    height: 48,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
                       color: blockColor,
                       borderRadius: BorderRadius.circular(8),
@@ -414,21 +464,27 @@ class _SearchPageState extends State<SearchPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 160,
-                          height: 14,
-                          decoration: BoxDecoration(
-                            color: blockColor,
-                            borderRadius: BorderRadius.circular(4),
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: 0.55,
+                          child: Container(
+                            height: 13,
+                            decoration: BoxDecoration(
+                              color: blockColor,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Container(
-                          width: 96,
-                          height: 12,
-                          decoration: BoxDecoration(
-                            color: blockColor,
-                            borderRadius: BorderRadius.circular(4),
+                        const SizedBox(height: 9),
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: 0.32,
+                          child: Container(
+                            height: 11,
+                            decoration: BoxDecoration(
+                              color: blockColor,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
                         ),
                       ],
@@ -470,6 +526,7 @@ class _SearchPageState extends State<SearchPage> {
     required String type,
     required List<Widget> Function(BuildContext context) bodySliversBuilder,
   }) {
+    final bottomSpace = MediaQuery.paddingOf(context).bottom + 32;
     return Obx(() {
       final loading =
           !controller.hasTypeResult(type) ||
@@ -486,17 +543,13 @@ class _SearchPageState extends State<SearchPage> {
           return false;
         },
         child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            _pinnedTabBar(),
             if (loading) ..._skeletonSlivers(),
             if (isEmpty) _buildNoDataSliver('暂无结果'.tr),
             if (!loading && !isEmpty) ...bodySliversBuilder(context),
             if (!loading && !isEmpty) _paginationFooterSliver(type),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: MediaQuery.paddingOf(context).bottom + 24,
-              ),
-            ),
+            SliverToBoxAdapter(child: SizedBox(height: bottomSpace)),
           ],
         ),
       );
@@ -553,9 +606,10 @@ class _SearchPageState extends State<SearchPage> {
     required double Function(double cellWidth) extentForWidth,
     required Widget Function(T item) itemBuilder,
   }) {
+    final side = sidePadding(context);
     return SliverLayoutBuilder(
       builder: (context, constraints) {
-        final width = math.max(0.0, constraints.crossAxisExtent - 32);
+        final width = math.max(0.0, constraints.crossAxisExtent - side * 2);
         final crossAxisCount = (width / minCrossAxisExtent).floor().clamp(
           minColumns,
           maxColumns,
@@ -563,7 +617,7 @@ class _SearchPageState extends State<SearchPage> {
         final cellWidth =
             (width - crossSpacing * (crossAxisCount - 1)) / crossAxisCount;
         return SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.fromLTRB(side, 12, side, 0),
           sliver: SliverGrid(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: crossAxisCount,
@@ -588,7 +642,8 @@ class _SearchPageState extends State<SearchPage> {
       final result = controller.complexResult.value;
       if (result == null) {
         return CustomScrollView(
-          slivers: [_pinnedTabBar(), ..._skeletonSlivers()],
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [..._skeletonSlivers()],
         );
       }
 
@@ -606,8 +661,8 @@ class _SearchPageState extends State<SearchPage> {
           (authorGroup?.authorList.isNotEmpty ?? false);
 
       return CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          _pinnedTabBar(),
           if (!hasAny)
             _buildNoDataSliver('未找到相关搜索结果，换个关键词试试吧'.tr)
           else ...[
@@ -623,7 +678,7 @@ class _SearchPageState extends State<SearchPage> {
               SliverToBoxAdapter(child: _buildMvSection(mvGroup)),
             SliverToBoxAdapter(
               child: SizedBox(
-                height: MediaQuery.paddingOf(context).bottom + 32,
+                height: MediaQuery.paddingOf(context).bottom + 36,
               ),
             ),
           ],
@@ -648,41 +703,46 @@ class _SearchPageState extends State<SearchPage> {
   }) {
     final scheme = Theme.of(context).colorScheme;
     final secondary = scheme.onSurface.withValues(alpha: 0.55);
+    final side = sidePadding(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 12, 10),
+      padding: EdgeInsets.fromLTRB(side, 20, side - 6, 10),
       child: Row(
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurface,
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface.withValues(alpha: 0.9),
+              ),
             ),
           ),
-          const Spacer(),
           if (onPlayAll != null)
             TextButton.icon(
               onPressed: onPlayAll,
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
                 foregroundColor: scheme.primary,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
               ),
-              icon: const Icon(Icons.play_circle_outline_rounded, size: 19),
-              label: Text('播放全部'.tr, style: const TextStyle(fontSize: 13)),
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+              label: Text('播放全部'.tr, style: const TextStyle(fontSize: 12.5)),
             ),
           if (onPlayAll != null) const SizedBox(width: 4),
           InkWell(
             borderRadius: BorderRadius.circular(6),
             onTap: onTapMore,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '查看更多($count)'.tr,
-                    style: TextStyle(fontSize: 13, color: secondary),
+                    '查看更多(@count)'.trParams({'count': '$count'}),
+                    style: TextStyle(fontSize: 12.5, color: secondary),
                   ),
                   Icon(Icons.chevron_right_rounded, size: 18, color: secondary),
                 ],
@@ -714,7 +774,7 @@ class _SearchPageState extends State<SearchPage> {
           height: 154,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: sidePadding(context)),
             itemCount: authors.length,
             itemBuilder: (context, index) =>
                 _AuthorCard(author: authors[index]),
@@ -736,7 +796,7 @@ class _SearchPageState extends State<SearchPage> {
           onPlayAll: () => _playAllSongs(context, songs),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: EdgeInsets.symmetric(horizontal: sidePadding(context) - 8),
           child: LayoutBuilder(
             builder: (context, constraints) {
               if (constraints.maxWidth >= 920) {
@@ -781,15 +841,15 @@ class _SearchPageState extends State<SearchPage> {
           () => controller.selectTab(3),
         ),
         SizedBox(
-          height: 226,
+          height: 240,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: sidePadding(context)),
             itemCount: albums.length,
             itemBuilder: (context, index) => Padding(
-              padding: const EdgeInsets.only(right: 14),
+              padding: const EdgeInsets.only(right: 12),
               child: SizedBox(
-                width: 162,
+                width: 166,
                 child: _AlbumCard(album: albums[index]),
               ),
             ),
@@ -810,17 +870,17 @@ class _SearchPageState extends State<SearchPage> {
           () => controller.selectTab(2),
         ),
         SizedBox(
-          height: 232,
+          height: 240,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: sidePadding(context)),
             itemCount: collects.length,
             itemBuilder: (context, index) {
               final collect = collects[index];
               return Padding(
-                padding: const EdgeInsets.only(right: 14),
+                padding: const EdgeInsets.only(right: 12),
                 child: SizedBox(
-                  width: 164,
+                  width: 166,
                   child: _SpecialCard(
                     id: _specialDetailId(
                       gid: collect.gid,
@@ -851,10 +911,10 @@ class _SearchPageState extends State<SearchPage> {
           height: 200,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: sidePadding(context)),
             itemCount: mvs.length,
             itemBuilder: (context, index) => Padding(
-              padding: const EdgeInsets.only(right: 14),
+              padding: const EdgeInsets.only(right: 12),
               child: SizedBox(width: 216, child: _MvCard(mv: mvs[index])),
             ),
           ),
@@ -866,6 +926,7 @@ class _SearchPageState extends State<SearchPage> {
   // ==================== 分类 Tab ====================
 
   Widget _buildSongTab() {
+    final side = sidePadding(context);
     return _buildCategoryScaffold(
       type: 'song',
       bodySliversBuilder: (context) {
@@ -875,28 +936,42 @@ class _SearchPageState extends State<SearchPage> {
         return [
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              padding: const EdgeInsets.fromLTRB(
+                0,
+                12,
+                0,
+                10,
+              ).add(EdgeInsets.symmetric(horizontal: side)),
               child: Row(
                 children: [
                   Text(
-                    '共 $total 首'.tr,
+                    '共 @count 首'.trParams({'count': '$total'}),
                     style: TextStyle(
-                      fontSize: 13,
-                      color: scheme.onSurface.withValues(alpha: 0.55),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface.withValues(alpha: 0.58),
                     ),
                   ),
                   const Spacer(),
                   FilledButton.tonalIcon(
                     onPressed: () => _playAllSongs(context, songs),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                    label: Text('播放全部'.tr),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 34),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(
+                      '播放全部'.tr,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: EdgeInsets.symmetric(horizontal: side),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
                 (context, index) => _SongListItem(
@@ -914,30 +989,30 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildSpecialTab() {
+    final side = sidePadding(context);
     return _buildCategoryScaffold(
       type: 'special',
       bodySliversBuilder: (context) {
         final specials = controller.specialResult.value?.lists ?? const [];
         return [
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          _gridSectionSliver(
-            specials,
-            minCrossAxisExtent: 190,
-            minColumns: 2,
-            maxColumns: 6,
-            crossSpacing: 14,
-            mainAxisSpacing: 20,
-            extentForWidth: (w) => w + 62,
-            itemBuilder: (special) => _SpecialCard(
-              id: _specialDetailId(
-                gid: special.gid,
-                specialId: special.specialId,
-              ),
-              name: special.displaySpecialName,
-              img: special.img,
-              songCount: special.songCount,
-              nickname: special.nickname,
-              playCount: _formatCount(special.playCount),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+            sliver: SliverGrid(
+              gridDelegate: DiscoverLayout.gridDelegate(context),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final special = specials[index];
+                return _SpecialCard(
+                  id: _specialDetailId(
+                    gid: special.gid,
+                    specialId: special.specialId,
+                  ),
+                  name: special.displaySpecialName,
+                  img: special.img,
+                  songCount: special.songCount,
+                  nickname: special.nickname,
+                  playCount: _formatCount(special.playCount),
+                );
+              }, childCount: specials.length),
             ),
           ),
         ];
@@ -946,21 +1021,20 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildAlbumTab() {
+    final side = sidePadding(context);
     return _buildCategoryScaffold(
       type: 'album',
       bodySliversBuilder: (context) {
         final albums = controller.albumResult.value?.lists ?? const [];
         return [
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          _gridSectionSliver(
-            albums,
-            minCrossAxisExtent: 180,
-            minColumns: 2,
-            maxColumns: 6,
-            crossSpacing: 14,
-            mainAxisSpacing: 20,
-            extentForWidth: (w) => w + 62,
-            itemBuilder: (album) => _AlbumCard(album: album),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+            sliver: SliverGrid(
+              gridDelegate: DiscoverLayout.gridDelegate(context),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                return _AlbumCard(album: albums[index]);
+              }, childCount: albums.length),
+            ),
           ),
         ];
       },
@@ -973,15 +1047,14 @@ class _SearchPageState extends State<SearchPage> {
       bodySliversBuilder: (context) {
         final mvs = controller.mvResult.value?.lists ?? const [];
         return [
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
           _gridSectionSliver(
             mvs,
             minCrossAxisExtent: 270,
             minColumns: 1,
             maxColumns: 4,
             crossSpacing: 16,
-            mainAxisSpacing: 20,
-            extentForWidth: (w) => w * 9 / 16 + 62,
+            mainAxisSpacing: 18,
+            extentForWidth: (w) => w * 9 / 16 + 66,
             itemBuilder: (mv) => _MvCard(mv: mv),
           ),
         ];
@@ -995,15 +1068,14 @@ class _SearchPageState extends State<SearchPage> {
       bodySliversBuilder: (context) {
         final authors = controller.authorResult.value?.lists ?? const [];
         return [
-          const SliverToBoxAdapter(child: SizedBox(height: 8)),
           _gridSectionSliver(
             authors,
             minCrossAxisExtent: 460,
             minColumns: 1,
             maxColumns: 2,
-            crossSpacing: 16,
-            mainAxisSpacing: 4,
-            extentForWidth: (_) => 82,
+            crossSpacing: 12,
+            mainAxisSpacing: 10,
+            extentForWidth: (_) => 84,
             itemBuilder: (author) => _AuthorListItem(author: author),
           ),
         ];
@@ -1012,35 +1084,119 @@ class _SearchPageState extends State<SearchPage> {
   }
 }
 
-// ==================== Sliver 吸顶 Tab 栏委托 ====================
+/// 搜索分类分段 Tab：6 个分类等宽铺满一行，窄屏也全部完整可见、无需横向滑动
+class _SearchCategoryBar extends StatelessWidget {
+  final search_ctrl.SearchController controller;
 
-class _TabBarSliverDelegate extends SliverPersistentHeaderDelegate {
-  final Widget child;
-
-  _TabBarSliverDelegate({required this.child});
-
-  @override
-  double get minExtent => 48;
+  const _SearchCategoryBar({required this.controller});
 
   @override
-  double get maxExtent => 48;
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
 
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
-    return Material(
-      elevation: overlapsContent ? 2 : 0,
-      shadowColor: Colors.black.withValues(alpha: 0.12),
-      color: Theme.of(context).scaffoldBackgroundColor,
-      child: child,
-    );
-  }
+    return Obx(() {
+      final tabs = search_ctrl.SearchController.tabs;
+      final activeIndex = controller.selectedTabIndex.value.clamp(
+        0,
+        tabs.length - 1,
+      );
 
-  @override
-  bool shouldRebuild(covariant _TabBarSliverDelegate oldDelegate) {
-    return true;
+      return Container(
+        height: 40,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.onSurface.withValues(
+            alpha: isDark ? 0.06 : 0.045,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final itemWidth = constraints.maxWidth / tabs.length;
+            final itemHeight = constraints.maxHeight;
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  left: activeIndex * itemWidth,
+                  top: 0,
+                  child: SizedBox(
+                    width: itemWidth,
+                    height: itemHeight,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF2B2E36)
+                              : theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(9),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: isDark ? 0.2 : 0.06,
+                              ),
+                              blurRadius: 6,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final (index, tab) in tabs.indexed)
+                      Expanded(
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: ValueKey<String>('searchTab_$index'),
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: () => controller.selectTab(index),
+                            child: SizedBox(
+                              height: itemHeight,
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  ),
+                                  child: Text(
+                                    tab['label']!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: index == activeIndex
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: index == activeIndex
+                                          ? primary
+                                          : theme.colorScheme.onSurface
+                                                .withValues(alpha: 0.65),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    });
   }
 }

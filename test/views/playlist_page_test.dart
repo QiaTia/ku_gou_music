@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -48,6 +49,7 @@ Map<String, dynamic> _songJson(int i) {
 
 class _FakePlaylistAdapter implements HttpClientAdapter {
   final List<int> requestedBeginIdx = <int>[];
+  Completer<void>? playUrlGate;
 
   @override
   Future<ResponseBody> fetch(
@@ -89,6 +91,8 @@ class _FakePlaylistAdapter implements HttpClientAdapter {
         },
       };
     } else {
+      final gate = playUrlGate;
+      if (gate != null) await gate.future;
       payload = {'status': 0, 'error_code': 20018, 'url': <String>[]};
     }
     return ResponseBody.fromString(
@@ -370,5 +374,66 @@ void main() {
     await tester.pump();
     expect(controller.displayPlaylist.length, 1);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点击播放立即跳转播放页不等网络取址，快速连点不叠多个播放页', (tester) async {
+    await pumpPlaylist(tester, const Size(1280, 800));
+
+    final gate = Completer<void>();
+    adapter.playUrlGate = gate;
+
+    // 点击「歌曲 1」，取址请求仍被 gate 挂起，页面已立即跳转到播放页
+    await tester.tap(find.text('歌曲 1'));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('player-stub'), findsOneWidget);
+    expect(Get.currentRoute, '/player');
+    final audio = Get.find<AudioService>();
+    expect(audio.currentSong.value?.hash, 'hash_1');
+    expect(audio.currentIndex.value, 1);
+
+    gate.complete();
+    adapter.playUrlGate = null;
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('player-stub'), findsOneWidget);
+
+    // 只压入了一个播放页：一次返回即回到歌单
+    Get.back();
+    await tester.pumpAndSettle();
+    expect(find.text('player-stub'), findsNothing);
+    expect(find.text('歌曲 1'), findsOneWidget);
+
+    // 回到歌单后模拟同帧连续触发两次不同位置的播放：只压一个路由且以后一次为准
+    final playlistController = _controllerOf(tester);
+    final music = Get.find<MusicController>();
+    final songs = List.of(playlistController.displayPlaylist);
+    startPlaylistPlaybackAndOpenPlayer(
+      musicController: music,
+      songs: songs,
+      startIndex: 2,
+    );
+    startPlaylistPlaybackAndOpenPlayer(
+      musicController: music,
+      songs: songs,
+      startIndex: 3,
+    );
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('player-stub'), findsOneWidget);
+    expect(audio.currentSong.value?.hash, 'hash_3');
+
+    Get.back();
+    await tester.pumpAndSettle();
+    expect(find.text('player-stub'), findsNothing);
+    expect(find.text('歌曲 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 12));
   });
 }

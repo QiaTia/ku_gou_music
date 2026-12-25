@@ -270,7 +270,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('确定要删除选中的 1 个项目吗？'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, '删除'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('删除'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(controller.songHistory.length, 1);
@@ -408,7 +413,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('全选'), findsOneWidget);
 
-        await tester.tap(find.textContaining('很长的歌曲名称').first);
+        final songText = find.textContaining('很长的歌曲名称').first;
+        await tester.ensureVisible(songText);
+        await tester.pumpAndSettle();
+        await tester.tap(songText);
         await tester.pumpAndSettle();
         expect(controller.selectedIds.length, 1);
 
@@ -421,6 +429,85 @@ void main() {
         isEmpty,
         reason: overflow.join('\n'),
       );
+    });
+
+    testWidgets('PC 底部播放条存在时页头与底部删除按钮均可见可用', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final service = PlayHistoryService();
+      await service.addSong(
+        SongPlayHistory(
+          id: '42',
+          name: '待删除的歌曲',
+          cover: '',
+          playTime: DateTime.now().millisecondsSinceEpoch,
+          hash: 'hashToDelete',
+          author: '歌手',
+        ),
+      );
+      controller.loadHistory();
+
+      // 模拟桌面壳层：内容区延伸至底部 80px 播放条下方，播放条悬浮在上层
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: Stack(
+            children: [
+              Positioned.fill(child: const RecentlyPage()),
+              const Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 80,
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: SizedBox.expand(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.pumpAndSettle();
+
+      final headerDeleteWrap = find.byKey(
+        const ValueKey('recentlyHeaderDeleteButton'),
+      );
+      final headerDeleteBtn = find.descendant(
+        of: headerDeleteWrap,
+        matching: find.byType(TextButton),
+      );
+      expect(headerDeleteWrap, findsOneWidget);
+      expect(tester.widget<TextButton>(headerDeleteBtn).onPressed, isNull);
+
+      // 底部删除按钮整条位于 80px 播放条上方（不被遮挡），初始未选中时禁用
+      final bottomDelete = find.widgetWithText(FilledButton, '删除');
+      expect(bottomDelete, findsOneWidget);
+      expect(tester.getRect(bottomDelete).bottom, lessThanOrEqualTo(720));
+
+      // 选中歌曲后页头删除按钮立即可用，点击经确认删除成功
+      await tester.tap(find.text('待删除的歌曲'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextButton>(headerDeleteBtn).onPressed, isNotNull);
+
+      await tester.tap(headerDeleteBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('确定要删除选中的 1 个项目吗？'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('删除'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('待删除的歌曲'), findsNothing);
+      expect(service.getSongs(), isEmpty);
+      expect(tester.takeException(), isNull);
     });
   });
 }

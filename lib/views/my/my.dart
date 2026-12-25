@@ -845,6 +845,7 @@ class _ProfilePanel extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                         Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
                             _StatColumn(
                               label: '关注'.tr,

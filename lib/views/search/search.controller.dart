@@ -396,8 +396,9 @@ class SearchController extends GetxController {
     }
   }
 
-  /// 重置搜索状态
+  /// 重置搜索状态（清空搜索回到历史页，并使在途请求失效）
   void reset() {
+    _requestSeq++;
     keyword.value = '';
     selectedTabIndex.value = 0;
     complexResult.value = null;

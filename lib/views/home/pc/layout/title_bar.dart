@@ -15,12 +15,16 @@ class TitleSearchField extends StatefulWidget {
   /// 为空时保持默认跳转 `/search` 行为。
   final ValueChanged<String>? onSubmitted;
 
+  /// 输入内容变化回调（搜索页用于在清空输入时回到历史页）
+  final ValueChanged<String>? onChanged;
+
   const TitleSearchField({
     super.key,
     required this.hintText,
     this.initialKeyword = '',
     this.width = 260,
     this.onSubmitted,
+    this.onChanged,
   });
 
   @override
@@ -47,12 +51,14 @@ class _TitleSearchFieldState extends State<TitleSearchField> {
     hintText = widget.hintText;
     textController.text = widget.initialKeyword ?? '';
     textController.addListener(displayCancelOrNot);
+    displayCancelOrNot();
     focusNode.addListener(() {
       if (focusNode.hasFocus) {
         isTyping = true;
       } else {
         isTyping = false;
       }
+      if (mounted) setState(() {});
     });
   }
 
@@ -77,52 +83,109 @@ class _TitleSearchFieldState extends State<TitleSearchField> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final focused = focusNode.hasFocus;
+    final borderColor = focused
+        ? theme.colorScheme.primary.withValues(alpha: 0.45)
+        : onSurface.withValues(alpha: 0.06);
+
+    // 外层容器固定 40px 高，内部 Row 手动排列图标与 TextField：
+    // 不依赖 InputDecorator 的前缀/后缀基线布局，图标、文字、光标中心线严格重合。
     return Center(
-      child: SizedBox(
+      child: Container(
+        key: const ValueKey('titleSearchFieldBox'),
         width: widget.width,
         height: 40,
-        child: TextField(
-          controller: textController,
-          focusNode: focusNode,
-          style: TextStyle(fontSize: 14),
-          onSubmitted: (value) {
-            final keyword = value.trim();
-            if (keyword.isEmpty) return;
-            focusNode.unfocus();
-            final custom = widget.onSubmitted;
-            if (custom != null) {
-              custom(keyword);
-            } else {
-              Get.toNamed('/search', arguments: {'initialKeyword': keyword});
-            }
-          },
-
-          decoration: InputDecoration(
-            hint: Text(hintText, style: TextStyle(fontSize: 14)),
-
-            contentPadding: EdgeInsets.all(0),
-            prefixIcon: Icon(Icons.search),
-            suffixIcon: ValueListenableBuilder(
+        decoration: BoxDecoration(
+          color: onSurface.withValues(alpha: isDark ? 0.075 : 0.045),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const SizedBox(width: 10),
+            Icon(
+              Icons.search_rounded,
+              size: 20,
+              color: onSurface.withValues(alpha: 0.55),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: textController,
+                focusNode: focusNode,
+                style: const TextStyle(fontSize: 13.5, height: 1.3),
+                cursorHeight: 18,
+                cursorWidth: 1.6,
+                textInputAction: TextInputAction.search,
+                maxLines: 1,
+                onChanged: widget.onChanged,
+                onSubmitted: (value) {
+                  final keyword = value.trim();
+                  if (keyword.isEmpty) return;
+                  focusNode.unfocus();
+                  final custom = widget.onSubmitted;
+                  if (custom != null) {
+                    custom(keyword);
+                  } else {
+                    Get.toNamed(
+                      '/search',
+                      arguments: {'initialKeyword': keyword},
+                    );
+                  }
+                },
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                  hint: Text(
+                    hintText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.3,
+                      color: onSurface.withValues(alpha: 0.48),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ValueListenableBuilder(
               valueListenable: displayCancelNotifier,
               builder: (context, value, child) {
-                return value
-                    ? IconButton(
-                        onPressed: () {
-                          textController.clear();
-                        },
-                        icon: Icon(Icons.close, size: 20),
-                      )
-                    : SizedBox.shrink();
+                if (!value) return const SizedBox(width: 10);
+                return Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: IconButton(
+                    onPressed: () {
+                      textController.clear();
+                      widget.onChanged?.call('');
+                    },
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    splashRadius: 16,
+                    tooltip: '清空'.tr,
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: onSurface.withValues(alpha: 0.55),
+                    ),
+                  ),
+                );
               },
             ),
-            filled: true,
-            // fillColor: searchFieldColor,
-            // hoverColor: Colors.transparent,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide.none,
-            ),
-          ),
+          ],
         ),
       ),
     );

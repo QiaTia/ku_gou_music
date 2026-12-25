@@ -42,15 +42,22 @@ class _HistoryChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 260),
+      constraints: const BoxConstraints(maxWidth: 240),
       child: Material(
-        color: scheme.onSurface.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(20),
+        color: DiscoverLayout.panelColor(context),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(10),
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.fromBorderSide(
+                DiscoverLayout.panelBorder(context),
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(11, 6, 4, 6),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -59,18 +66,22 @@ class _HistoryChip extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: scheme.onSurface),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurface.withValues(alpha: 0.85),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 InkWell(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(8),
                   onTap: onRemove,
                   child: Padding(
-                    padding: const EdgeInsets.all(2),
+                    padding: const EdgeInsets.all(3),
                     child: Icon(
                       Icons.close_rounded,
-                      size: 14,
+                      size: 13,
                       color: scheme.onSurface.withValues(alpha: 0.45),
                     ),
                   ),
@@ -677,7 +688,7 @@ class _AuthorCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   author.audioCount > 0
-                      ? '歌曲: ${author.audioCount}'.tr
+                      ? '歌曲: @songs'.trParams({'songs': '${author.audioCount}'})
                       : '歌手'.tr,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -708,13 +719,15 @@ class _AuthorListItem extends StatelessWidget {
       Get.toNamed('/artist/detail', arguments: {'singerid': author.authorId});
     }
 
-    return Card(
+    return Material(
       elevation: 0,
-      margin: EdgeInsets.zero,
-      color: scheme.onSurface.withValues(alpha: 0.04),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      color: DiscoverLayout.panelColor(context),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(DiscoverLayout.panelRadius),
+        side: DiscoverLayout.panelBorder(context),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
         onTap: openArtist,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -732,14 +745,17 @@ class _AuthorListItem extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14.5,
+                        fontSize: 14,
                         fontWeight: FontWeight.w600,
                         color: scheme.onSurface,
                       ),
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '歌曲: ${author.audioCount} · 粉丝: ${author.fansNum}'.tr,
+                      '歌曲: @songs · 粉丝: @fans'.trParams({
+                        'songs': '${author.audioCount}',
+                        'fans': '${author.fansNum}',
+                      }),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -771,7 +787,6 @@ class _SpecialCard extends StatelessWidget {
   final int songCount;
   final String nickname;
   final String playCount;
-
   const _SpecialCard({
     required this.id,
     required this.name,
@@ -783,67 +798,19 @@ class _SpecialCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final secondary = scheme.onSurface.withValues(alpha: 0.55);
+    final tag = id.isEmpty ? '' : 'search_special_$id';
     final subtitle = nickname.isNotEmpty
-        ? '$songCount首 · $nickname'.tr
-        : '$songCount首'.tr;
+        ? '@count首 · @name'.trParams({'count': '$songCount', 'name': nickname})
+        : '@count首'.trParams({'count': '$songCount'});
 
-    Widget cover = ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: AspectRatio(
-        aspectRatio: 1,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _coverImage(
-              img,
-              size: 300,
-              placeholder: _placeholderBox(context, Icons.album_rounded, 32),
-            ),
-            if (playCount.isNotEmpty && playCount != '0')
-              Positioned(
-                left: 8,
-                top: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.play_arrow_rounded,
-                        size: 13,
-                        color: Colors.white,
-                      ),
-                      Text(
-                        playCount,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (id.isNotEmpty) {
-      cover = Hero(tag: id, child: cover);
-    }
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
+    return DiscoverMediaCard(
+      imageUrl: img.isEmpty ? '' : getImageUri(img, size: 300),
+      title: name,
+      subtitle: subtitle,
+      icon: Icons.queue_music_rounded,
+      badgeText: playCount.isNotEmpty && playCount != '0' ? playCount : null,
+      badgeIcon: Icons.play_arrow_rounded,
+      heroTag: tag.isEmpty ? null : tag,
       onTap: () {
         if (id.isEmpty) return;
         Get.toNamed(
@@ -852,34 +819,10 @@ class _SpecialCard extends StatelessWidget {
             'id': id,
             'name': name,
             'pic': getImageUri(img, size: 300),
+            'heroTag': tag,
           },
         );
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          cover,
-          const SizedBox(height: 8),
-          Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, color: secondary),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1033,8 +976,6 @@ class _AlbumCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final secondary = scheme.onSurface.withValues(alpha: 0.55);
     final artist = album.displayArtistName;
     final year = album.publishTime.length >= 4
         ? album.publishTime.substring(0, 4)
@@ -1043,80 +984,16 @@ class _AlbumCard extends StatelessWidget {
         ? '$artist · $year'
         : artist.isNotEmpty
         ? artist
-        : (year.isNotEmpty ? year : '${album.songCount}首');
+        : (year.isNotEmpty
+              ? year
+              : '@count首'.trParams({'count': '${album.songCount}'}));
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
+    return DiscoverMediaCard(
+      imageUrl: album.img.isEmpty ? '' : getImageUri(album.img, size: 300),
+      title: album.displayAlbumName,
+      subtitle: subtitle,
+      icon: Icons.album_rounded,
       onTap: () => showSearchAlbumDialog(context, album),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Stack(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: _coverImage(
-                    album.img,
-                    size: 300,
-                    placeholder: _placeholderBox(
-                      context,
-                      Icons.album_rounded,
-                      32,
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                right: 8,
-                bottom: 8,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.18),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Icon(
-                      Icons.play_arrow_rounded,
-                      size: 20,
-                      color: scheme.onPrimary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            album.displayAlbumName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, color: secondary),
-          ),
-        ],
-      ),
     );
   }
 }

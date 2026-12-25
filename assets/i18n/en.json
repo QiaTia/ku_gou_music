@@ -562,5 +562,10 @@
   "展开更多": "Show More",
   "收藏你的心动旋律": "Save the tunes you love",
   "歌单信息不完整，暂时无法打开": "Incomplete playlist info, unable to open",
-  "签到成功，获得@hours小时VIP时长": "Checked in! Earned @hours hours of VIP"
+  "签到成功，获得@hours小时VIP时长": "Checked in! Earned @hours hours of VIP",
+  "共 @count 首": "@count songs",
+  "查看更多(@count)": "More (@count)",
+  "@count首 · @name": "@count songs · @name",
+  "歌曲: @songs": "Songs: @songs",
+  "歌曲: @songs · 粉丝: @fans": "Songs: @songs · Fans: @fans"
 }

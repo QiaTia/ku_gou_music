@@ -543,6 +543,8 @@ class DiscoverHeaderActionButton extends StatelessWidget {
   final VoidCallback? onTap;
   final bool active;
   final Key? buttonKey;
+  final double size;
+  final double iconSize;
 
   const DiscoverHeaderActionButton({
     super.key,
@@ -551,6 +553,8 @@ class DiscoverHeaderActionButton extends StatelessWidget {
     required this.onTap,
     this.active = false,
     this.buttonKey,
+    this.size = 38,
+    this.iconSize = 19,
   });
 
   @override
@@ -563,10 +567,13 @@ class DiscoverHeaderActionButton extends StatelessWidget {
         key: buttonKey,
         tooltip: tooltip,
         onPressed: onTap,
+        iconSize: iconSize,
+        // style 的 min/max 同时锁死为 size，不混用 constraints 以免被相互覆盖
         style: IconButton.styleFrom(
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          minimumSize: const Size(38, 38),
-          maximumSize: const Size(38, 38),
+          padding: EdgeInsets.zero,
+          minimumSize: Size(size, size),
+          maximumSize: Size(size, size),
           backgroundColor: active
               ? theme.colorScheme.primary.withValues(alpha: 0.14)
               : theme.colorScheme.onSurface.withValues(
@@ -575,7 +582,6 @@ class DiscoverHeaderActionButton extends StatelessWidget {
         ),
         icon: Icon(
           icon,
-          size: 19,
           color: active
               ? theme.colorScheme.primary
               : theme.colorScheme.onSurface.withValues(alpha: 0.72),
