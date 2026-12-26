@@ -107,9 +107,9 @@ class SettingsController extends GetxController {
   }
 
   /// 写入某项并持久化；当前平台不可用的设置项拒绝写入并返回 false。
-  bool setValue(String key, String value) {
+  bool setValue(String key, String value, {bool force = false}) {
     final item = getItem(key);
-    if (item != null && !isItemVisible(item)) return false;
+    if (!force && item != null && !isItemVisible(item)) return false;
     values[key] = value;
     _box.write(key, value);
     if (item != null && item.showRefreshHint) {

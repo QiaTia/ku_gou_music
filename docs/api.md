@@ -20,6 +20,7 @@
 | `encryptKey`         | 为 true 时额外计算 `key` 参数（signKey）                             |
 | `clearDefaultParams` | 为 true 时不注入默认参数                                            |
 | `notSignature`       | 为 true 时跳过签名                                               |
+| `allowAnyStatus`     | 为 true 时不将非 2xx HTTP 状态视为异常（读取错误响应体）                   |
 | `realIP` / `ip`      | 伪造 X-Real-IP / X-Forwarded-For（默认 `127.0.0.1`）             |
 | `responseType`       | 如 `ResponseType.bytes`（下载音频文件时）                            |
 
@@ -79,11 +80,13 @@ md5( '1014' + 按 value 排序的值拼接 + '1014' )
 
 ### login（lib/api/login/）
 
-| 函数                                   | 接口 | 说明                 |
-| ------------------------------------ | -- | ------------------ |
-| `login`（login.dart）                  | —  | 账号密码登录（RSA 加密密码）   |
-| `checkQrStatus`（qr.dart）             | —  | 二维码登录状态轮询          |
-| `registerDevice`（register\_dev.dart） | —  | 设备注册，首次启动获取 `dfid` |
+| 函数                                       | 接口                        | 说明                               |
+| ---------------------------------------- | ------------------------- | -------------------------------- |
+| `login`（login.dart）                      | `/v9/login_by_pwd`        | 账号密码登录（RSA 加密密码）                 |
+| `sendMobileCaptcha`（login.dart）          | `/v7/send_mobile_code`    | 发送手机验证码                          |
+| `loginByCellphone`（login.dart）           | `/v7/login_by_verifycode` | 手机验证码登录（多账号绑定返回 `info_list`）       |
+| `checkQrStatus` / `createQrByLogin`（qr.dart） | `/v2/get_userinfo_qrcode` / `/v2/qrcode` | 二维码登录状态轮询 / 创建二维码                |
+| `registerDevice`（register\_dev.dart）     | `/risk/v2/r_register_dev` | 设备注册，首次启动获取 `dfid`               |
 
 ### search（lib/api/search/search.dart）
 

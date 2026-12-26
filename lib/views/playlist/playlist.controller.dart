@@ -124,6 +124,42 @@ class SongItemStruct {
           : '',
     );
   }
+
+  /// 序列化为本地持久化格式（供播放队列恢复使用）
+  Map<String, dynamic> toJson() => {
+    'hash': hash,
+    'name': name,
+    'audio_id': audio_id,
+    'cover': cover,
+    'mvhash': mvhash,
+    'timelen': timelen,
+    'origin_name': origin_name,
+    'author': author,
+    'album': album,
+    'fileid': fileid,
+    'privilege': privilege,
+    'is_sq': is_sq,
+    'is_hq': is_hq,
+  };
+
+  /// 从本地持久化格式还原（与 [toJson] 对应，不做接口字段推导）
+  factory SongItemStruct.fromStorageJson(Map<String, dynamic> json) {
+    return SongItemStruct(
+      hash: (json['hash'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      audio_id: _toInt(json['audio_id']),
+      cover: (json['cover'] ?? '').toString(),
+      mvhash: (json['mvhash'] ?? '').toString(),
+      timelen: _toInt(json['timelen']),
+      origin_name: (json['origin_name'] ?? '').toString(),
+      author: (json['author'] ?? '').toString(),
+      album: (json['album'] ?? '').toString(),
+      fileid: _toInt(json['fileid']),
+      privilege: _toInt(json['privilege']),
+      is_sq: json['is_sq'] == true,
+      is_hq: json['is_hq'] == true,
+    );
+  }
 }
 
 class PlaylistController extends GetxController {

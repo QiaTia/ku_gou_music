@@ -125,6 +125,38 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('手机端展开播放列表自动定位到当前播放歌曲', (tester) async {
+      final audio = Get.find<AudioService>();
+      final songs = List.generate(30, (i) => _song('h_q$i', '队列歌曲$i'));
+      audio.songList.assignAll(songs);
+      audio.currentIndex.value = 20;
+      audio.currentSong.value = songs[20];
+
+      await pumpPlayerAt(tester, const Size(390, 844));
+
+      await tester.tap(find.byTooltip('播放列表'));
+      await pumpFrames(tester);
+
+      final queueList = find.byType(ListView);
+      expect(queueList, findsOneWidget);
+      final currentItem = find.descendant(
+        of: queueList,
+        matching: find.text('队列歌曲20'),
+      );
+      expect(currentItem, findsOneWidget);
+      expect(
+        find.descendant(of: queueList, matching: find.text('队列歌曲0')),
+        findsNothing,
+      );
+
+      // 当前歌曲位于弹窗列表的可视区域内
+      final listRect = tester.getRect(queueList);
+      final itemRect = tester.getRect(currentItem);
+      expect(itemRect.top, greaterThanOrEqualTo(listRect.top));
+      expect(itemRect.bottom, lessThanOrEqualTo(listRect.bottom));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('平板竖屏 768x1024：双栏与歌词/队列分段切换', (tester) async {
       await pumpPlayerAt(tester, const Size(768, 1024));
 

@@ -79,7 +79,16 @@ class _HomePageState extends State<HomePage> {
                 child: Row(
                   children: [
                     ClipRect(child: Sidebar(collapsed: collapsed)),
-                    const Expanded(child: LocalRouter()),
+                    // 内容区只避让上/右安全区；左侧由侧栏背景延伸，底部由播放栏与页面自行处理
+                    Expanded(
+                      child: SafeArea(
+                        left: false,
+                        top: true,
+                        right: true,
+                        bottom: false,
+                        child: LocalRouter(),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -90,7 +99,8 @@ class _HomePageState extends State<HomePage> {
                     ? Duration.zero
                     : const Duration(milliseconds: 280),
                 curve: Curves.easeOutCubic,
-                left: collapsed ? Sidebar.collapsedWidth : Sidebar.width,
+                left: (collapsed ? Sidebar.collapsedWidth : Sidebar.width) +
+                    Sidebar.safeLeft(context),
                 right: 0,
                 bottom: 0,
                 child: const BottomControl(),

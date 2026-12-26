@@ -575,5 +575,16 @@
   "查看更多(@count)": "More (@count)",
   "@count首 · @name": "@count songs · @name",
   "歌曲: @songs": "Songs: @songs",
-  "歌曲: @songs · 粉丝: @fans": "Songs: @songs · Fans: @fans"
+  "歌曲: @songs · 粉丝: @fans": "Songs: @songs · Fans: @fans",
+  "发送验证码": "Send Code",
+  "手机号格式错误": "Invalid phone number",
+  "手机号登录": "Phone",
+  "未命名用户": "Unnamed User",
+  "该手机绑定多个账号，请选择要登录的账号": "This phone is linked to multiple accounts. Choose one to sign in",
+  "请输入手机号": "Enter phone number",
+  "请输入手机号码": "Please enter your phone number",
+  "请输入验证码": "Enter verification code",
+  "返回登录": "Back to Login",
+  "验证码发送失败": "Failed to send verification code",
+  "验证码已发送": "Verification code sent"
 }

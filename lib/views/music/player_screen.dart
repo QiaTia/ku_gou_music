@@ -1316,17 +1316,69 @@ class _QueuePanel extends StatelessWidget {
   }
 }
 
-class _QueueList extends StatelessWidget {
+class _QueueList extends StatefulWidget {
   final MusicController controller;
   final void Function(int index) onSongTap;
 
   const _QueueList({required this.controller, required this.onSongTap});
 
   @override
+  State<_QueueList> createState() => _QueueListState();
+}
+
+class _QueueListState extends State<_QueueList> {
+  /// 队列项高度：上下外边距 4 + 上下内边距 16 + 封面 40
+  static const double _estimatedItemExtent = 60;
+  static const double _listVerticalPadding = 8;
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _currentItemKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // 首次展开播放列表时自动定位到当前播放歌曲
+    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToCurrent());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _jumpToCurrent() {
+    if (!mounted) return;
+    // 优先按当前项真实尺寸定位，避免字体缩放/标题换行导致估算高度偏差
+    final currentContext = _currentItemKey.currentContext;
+    if (currentContext != null) {
+      Scrollable.ensureVisible(
+        currentContext,
+        alignment: 0.35,
+        duration: Duration.zero,
+      );
+      return;
+    }
+    if (!_scrollController.hasClients) return;
+    final list = widget.controller.playlist;
+    final index = widget.controller.currentSongIndex;
+    if (list.isEmpty || index < 0 || index >= list.length) return;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return;
+    final target =
+        (index * _estimatedItemExtent +
+                _listVerticalPadding -
+                position.viewportDimension * 0.35)
+            .clamp(0.0, position.maxScrollExtent)
+            .toDouble();
+    _scrollController.jumpTo(target);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final list = controller.playlist;
-      final currentIndex = controller.currentSongIndex;
+      final list = widget.controller.playlist;
+      final currentIndex = widget.controller.currentSongIndex;
       final accent = Theme.of(context).colorScheme.primary;
       if (list.isEmpty) {
         return Center(
@@ -1351,12 +1403,17 @@ class _QueueList extends StatelessWidget {
         );
       }
       return ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        controller: _scrollController,
+        padding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: _listVerticalPadding,
+        ),
         itemCount: list.length,
         itemBuilder: (context, index) {
           final song = list[index];
           final isCurrent = index == currentIndex;
           return Padding(
+            key: isCurrent ? _currentItemKey : null,
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Material(
               color: isCurrent
@@ -1365,7 +1422,7 @@ class _QueueList extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
-                onTap: () => onSongTap(index),
+                onTap: () => widget.onSongTap(index),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,

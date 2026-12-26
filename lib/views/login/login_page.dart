@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'password_login.dart';
+import 'phone_login.dart';
 import 'qr_login.dart';
 
 class LoginPage extends StatefulWidget {
@@ -388,9 +389,13 @@ class _LoginPageState extends State<LoginPage> {
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
                   switchInCurve: Curves.easeOutCubic,
-                  child: _activeIndex == 0
-                      ? const PasswordLogin(key: ValueKey('loginFormPassword'))
-                      : const QrLogin(key: ValueKey('loginFormQr')),
+                  child: switch (_activeIndex) {
+                    0 => const PhoneLogin(key: ValueKey('loginFormPhone')),
+                    1 => const PasswordLogin(
+                        key: ValueKey('loginFormPassword'),
+                      ),
+                    _ => const QrLogin(key: ValueKey('loginFormQr')),
+                  },
                 ),
               ),
             ),
@@ -432,6 +437,11 @@ class _LoginPageState extends State<LoginPage> {
     final isDark = theme.brightness == Brightness.dark;
 
     final items = [
+      (
+        key: 'loginTabPhone',
+        label: '手机号登录'.tr,
+        icon: Icons.smartphone_rounded,
+      ),
       (key: 'loginTabPassword', label: '密码登录'.tr, icon: Icons.key_rounded),
       (
         key: 'loginTabQr',
@@ -449,7 +459,7 @@ class _LoginPageState extends State<LoginPage> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final segmentWidth = constraints.maxWidth / 2;
+          final segmentWidth = constraints.maxWidth / items.length;
           return Stack(
             children: [
               // 滑动指示块

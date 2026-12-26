@@ -141,7 +141,8 @@ void main() {
       expect(find.byType(LoginPage), findsOneWidget);
       expect(find.text('KuGou Music'), findsOneWidget);
 
-      // 两种登录方式 Tab 均存在
+      // 三种登录方式 Tab 均存在
+      expect(find.text('Phone'), findsOneWidget);
       expect(find.text('Password'), findsOneWidget);
       expect(find.text('QR Code'), findsOneWidget);
 
@@ -149,6 +150,8 @@ void main() {
       await tester.tap(find.text('QR Code'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Password'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Phone'));
       await tester.pumpAndSettle();
 
       expect(find.byType(LoginPage), findsOneWidget);

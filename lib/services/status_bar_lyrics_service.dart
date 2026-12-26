@@ -364,8 +364,9 @@ class StatusBarLyricsService extends GetxController {
         unawaited(_music.nextSong());
         break;
       case 'disable':
+        // 原生菜单已触发关闭，绕过平台可见性校验直接回写并持久化；
         // setValue 触发 ever(_settings.values) → _syncEnabledFromSettings，无需重复调用
-        _settings.setValue('statusBarLyrics', 'off');
+        _settings.setValue('statusBarLyrics', 'off', force: true);
         break;
     }
   }

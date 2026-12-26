@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
@@ -18,6 +22,7 @@ import 'widgets/desktop_title_bar.dart';
 import 'views/home/pc/layout/layout.dart';
 import 'store/user.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'services/audio_service.dart';
 import 'services/song_cache_service.dart';
 
 class DesktopScrollBehavior extends MaterialScrollBehavior {
@@ -27,6 +32,31 @@ class DesktopScrollBehavior extends MaterialScrollBehavior {
     PointerDeviceKind.mouse,
     PointerDeviceKind.trackpad,
   };
+}
+
+/// 移动端系统栏透明化：让侧栏背景自然延伸到状态栏/导航栏底下，
+/// 避免 Android 横屏平板出现一条纯黑的状态栏边条；图标明暗跟随主题。
+void _applyMobileSystemUi(SettingsController settings) {
+  if (defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS) {
+    return;
+  }
+  final brightness = settings.themeMode == ThemeMode.dark
+      ? Brightness.dark
+      : settings.themeMode == ThemeMode.light
+          ? Brightness.light
+          : WidgetsBinding.instance.platformDispatcher.platformBrightness;
+  final dark = brightness == Brightness.dark;
+  SystemChrome.setSystemUIOverlayStyle(
+    SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      systemNavigationBarDividerColor: Colors.transparent,
+    ),
+  );
 }
 
 void main() async {
@@ -66,6 +96,7 @@ void main() async {
   // 桌面窗口与托盘（隐藏原生标题栏 + 自定义窗口栏 / 最小化到托盘 / 托盘菜单）
   // SettingsController 需先注册（WindowService 内监听设置变化）
   Get.put(SettingsController());
+  _applyMobileSystemUi(Get.find<SettingsController>());
   await WindowService.instance.init(
     minimizeToTray:
         (settingsBox.read<String>('minimizeToTray') ?? 'on') == 'on',
@@ -76,13 +107,16 @@ void main() async {
   // 初始化歌曲缓存服务（必须在 runApp 之前，AudioService 依赖它）
   await Get.putAsync<SongCacheService>(() => SongCacheService().init());
   userInstance.init();
+  // 恢复上次关闭前的播放队列（当前歌曲资源后台准备，不自动播放）
+  Get.put(AudioService());
+  unawaited(Get.find<AudioService>().restoreSavedQueue());
   if (userInstance.dfid.isEmpty) {
     registerDevice()
         .then((result) {
           userInstance.setDfid(result['body']['data']['dfid'] ?? '-');
         })
         .catchError((error) {
-          print('Device registration failed: $error');
+          debugPrint('Device registration failed: $error');
         });
   }
   runApp(MyApp(appLocale: appLocale));
@@ -115,6 +149,9 @@ class MyApp extends StatelessWidget {
           settings.values['theme'];
           settings.values['themeColor'];
           settings.values['font'];
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _applyMobileSystemUi(settings);
+          });
           return GetMaterialApp(
             debugShowCheckedModeBanner: false,
             scrollBehavior: DesktopScrollBehavior(),

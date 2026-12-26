@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
 import 'package:ku_gou_music/api/song/song.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/store/user.dart';
@@ -62,6 +65,15 @@ class AudioService extends GetxService {
 
   final _historyService = PlayHistoryService();
 
+  /// 播放队列持久化存储（保存歌曲元数据与当前索引，启动时恢复）
+  final _storage = GetStorage();
+  static const String _queueStorageKey = 'play_queue';
+  Worker? _currentIndexPersistWorker;
+  String? _lastPersistedPayload;
+
+  /// 恢复队列期间忽略播放器序列事件（加载失败时可能上报空序列默认索引）
+  bool _restoringQueue = false;
+
   // ========== 缓存相关 ==========
 
   /// 缓存服务
@@ -102,6 +114,7 @@ class AudioService extends GetxService {
     super.onInit();
     _initPlayerListeners();
     _syncSoundSettings();
+    _currentIndexPersistWorker = ever(currentIndex, (_) => _persistQueue());
   }
 
   /// 将设置页「声音」分组接入播放链路：
@@ -227,21 +240,21 @@ class AudioService extends GetxService {
     /// 当前播放歌曲监听
     _sequenceSubscription = player.sequenceStateStream.listen((sequence) {
       final index = sequence.currentIndex;
-      if (index != null) {
-        currentIndex.value = index;
-        // 越界保护：播放列表切换瞬间，播放器索引可能超出新歌单范围
-        if (index >= 0 && index < songList.length) {
-          currentSong.value = songList[index];
-          // 自动记录播放历史
-          _recordPlayHistory(songList[index]);
-        }
-        var nextIndex = index + 1;
-        if (nextIndex >= 0 && nextIndex < songList.length) {
-          unawaited(_prefetchSong(songList[nextIndex]));
-        }
-        // 后台预缓存接下来的歌曲
-        _prefetchCacheForUpcoming();
+      if (index == null) return;
+      if (_restoringQueue) return;
+      // 忽略空序列与越界索引：切歌/加载失败瞬间播放器可能上报空序列默认索引
+      if (sequence.sequence.isEmpty) return;
+      if (index < 0 || index >= songList.length) return;
+      currentIndex.value = index;
+      currentSong.value = songList[index];
+      // 自动记录播放历史
+      _recordPlayHistory(songList[index]);
+      final nextIndex = index + 1;
+      if (nextIndex >= 0 && nextIndex < songList.length) {
+        unawaited(_prefetchSong(songList[nextIndex]));
       }
+      // 后台预缓存接下来的歌曲
+      _prefetchCacheForUpcoming();
     });
 
     // _currentIndexSubscription = player.currentIndexStream.listen((index) {
@@ -281,10 +294,12 @@ class AudioService extends GetxService {
     if (songs.isEmpty || index < 0 || index >= songs.length) {
       currentSong.value = null;
       currentIndex.value = 0;
+      _persistQueue();
       return;
     }
     currentSong.value = songs[index];
     currentIndex.value = index;
+    _persistQueue();
     await _prefetchSong(songs[index]);
     await _withPlayerLock(() async {
       // 锁内再次校验代次并使用本请求的 sources 快照，避免旧请求用新歌单配旧索引
@@ -372,6 +387,7 @@ class AudioService extends GetxService {
     final insertIndex = songList.length;
     songList.add(song);
     playlist.add(_generateSilenceSource(song));
+    _persistQueue();
     unawaited(_syncPlaceholderToPlayer(insertIndex, song));
     // 队列立即更新，播放地址后台预加载，避免点击后长时间无反馈
     unawaited(_prefetchSong(song));
@@ -392,6 +408,7 @@ class AudioService extends GetxService {
 
     songList.add(song);
     playlist.add(_generateSilenceSource(song));
+    _persistQueue();
     return playSongAtIndex(songList.length - 1);
   }
 
@@ -400,6 +417,7 @@ class AudioService extends GetxService {
     final insertIndex = (currentIndex.value + 1).clamp(0, songList.length);
     songList.insert(insertIndex, song);
     playlist.insert(insertIndex, _generateSilenceSource(song));
+    _persistQueue();
     unawaited(_syncPlaceholderToPlayer(insertIndex, song));
     // 队列立即生效，播放地址后台预加载
     unawaited(_prefetchSong(song));
@@ -416,6 +434,7 @@ class AudioService extends GetxService {
     // 先同步当前歌曲与索引，底部栏立即响应点击，网络取址在后台进行
     currentSong.value = targetSong;
     currentIndex.value = index;
+    _persistQueue();
     await _prefetchSong(targetSong);
     // 预加载后仍不在已加载集合中，说明资源获取失败
     if (!_loadedHashes.contains(targetSong.hash)) {
@@ -466,6 +485,7 @@ class AudioService extends GetxService {
     currentIndex.value = 0;
     position.value = Duration.zero;
     duration.value = Duration.zero;
+    _persistQueue();
     await player.stop();
   }
 
@@ -744,8 +764,81 @@ class AudioService extends GetxService {
     }
   }
 
+  // ========== 播放队列持久化 ==========
+
+  /// 将当前播放队列（歌曲元数据与当前索引）写入本地存储
+  void _persistQueue() {
+    try {
+      final payload = jsonEncode({
+        'version': 1,
+        'currentIndex': currentIndex.value,
+        'songs': songList.map((song) => song.toJson()).toList(),
+      });
+      // 同一操作可能同时触发 ever(currentIndex) 与显式保存，避免重复序列化与落盘
+      if (payload == _lastPersistedPayload) return;
+      _lastPersistedPayload = payload;
+      _storage.write(_queueStorageKey, payload).ignore();
+    } catch (_) {
+      // 持久化失败不影响正常播放
+    }
+  }
+
+  /// 读取上次保存的播放队列
+  ({List<SongItemStruct> songs, int currentIndex})? _loadSavedQueue() {
+    try {
+      final raw = _storage.read<String>(_queueStorageKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final rawSongs = decoded['songs'];
+      if (rawSongs is! List) return null;
+      final songs = <SongItemStruct>[];
+      for (final item in rawSongs) {
+        if (item is! Map) continue;
+        final song = SongItemStruct.fromStorageJson(
+          Map<String, dynamic>.from(item),
+        );
+        if (song.hash.isNotEmpty) songs.add(song);
+      }
+      if (songs.isEmpty) return null;
+      final rawIndex = decoded['currentIndex'];
+      final index = rawIndex is num
+          ? rawIndex.toInt()
+          : int.tryParse('$rawIndex') ?? 0;
+      return (songs: songs, currentIndex: index);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 启动时恢复上次关闭前的播放队列（恢复后保持暂停，不自动播放）
+  Future<void> restoreSavedQueue() async {
+    if (songList.isNotEmpty) return;
+    final saved = _loadSavedQueue();
+    if (saved == null || saved.songs.isEmpty) return;
+    final songs = saved.songs;
+    final index = math.max(0, math.min(saved.currentIndex, songs.length - 1));
+    _restoringQueue = true;
+    try {
+      await setPlaylist(songs, index: index);
+    } catch (e) {
+      // 音频资源准备失败时仍保留已恢复的队列元数据
+      debugPrint('restore queue prepare failed: $e');
+    } finally {
+      // 播放器加载失败期间可能回写默认序列事件，确保恢复后的当前歌曲与索引不变
+      if (currentIndex.value != index ||
+          currentSong.value?.hash != songs[index].hash) {
+        currentIndex.value = index;
+        currentSong.value = songs[index];
+        _persistQueue();
+      }
+      _restoringQueue = false;
+    }
+  }
+
   @override
   void onClose() {
+    _currentIndexPersistWorker?.dispose();
     _positionSubscription?.cancel();
     _playerStateSubscription?.cancel();
     _durationSubscription?.cancel();

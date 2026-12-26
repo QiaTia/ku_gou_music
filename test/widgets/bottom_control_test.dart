@@ -297,6 +297,9 @@ void main() {
       WidgetTester tester, {
       required Size size,
       double safeBottom = 0,
+      double safeLeft = 0,
+      double safeTop = 0,
+      double safeRight = 0,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
@@ -323,7 +326,14 @@ void main() {
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,
-            ).copyWith(padding: EdgeInsets.only(bottom: safeBottom)),
+            ).copyWith(
+              padding: EdgeInsets.fromLTRB(
+                safeLeft,
+                safeTop,
+                safeRight,
+                safeBottom,
+              ),
+            ),
             child: DesktopWindowFrame(child: child!),
           ),
           home: const HomePage(),
@@ -368,6 +378,36 @@ void main() {
       await pumpFrames(tester, 8);
       barRect = tester.getRect(glassBar);
       expect(barRect.left, greaterThan(Sidebar.width));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Android 平板横屏侧栏背景延伸、内容避让左侧状态栏', (tester) async {
+      const safeLeft = 28.0;
+      await pumpShell(
+        tester,
+        size: const Size(1024, 768),
+        safeLeft: safeLeft,
+        safeTop: 12,
+        safeRight: 16,
+        safeBottom: 20,
+      );
+
+      // 侧栏背景铺满到屏幕左边缘，不留黑色状态栏条
+      final sidebarRect = tester.getRect(find.byType(Sidebar).first);
+      expect(sidebarRect.left, closeTo(0, 0.5));
+      expect(sidebarRect.width, closeTo(Sidebar.collapsedWidth + safeLeft, 0.5));
+      // 导航项内容避开左侧安全区（紧凑模式ListView水平内边距 10）
+      final firstNavTile = tester.getRect(find.byType(Tooltip).first);
+      expect(firstNavTile.left, greaterThanOrEqualTo(safeLeft + 10 - 0.5));
+
+      // 底部安全区仍由 BottomControl 单独处理，不与 SafeArea 叠加；
+      // 右侧安全区由 BottomControl 自身避让
+      final barRect = tester.getRect(
+        find.byKey(const ValueKey('bottomControlGlassBar')),
+      );
+      expect(barRect.left, greaterThanOrEqualTo(sidebarRect.right));
+      expect(768 - barRect.bottom, closeTo(32, 0.5));
+      expect(1024 - barRect.right, greaterThanOrEqualTo(16 + 12 - 0.5));
       expect(tester.takeException(), isNull);
     });
 

@@ -15,8 +15,15 @@ class Sidebar extends StatelessWidget {
   /// 窗口宽度小于该值时自动收起为图标栏。
   static const double autoCollapseBreakpoint = 1080;
 
+  /// 横屏平板左侧状态栏等系统安全区宽度（桌面端为 0）。
+  static double safeLeft(BuildContext context) =>
+      MediaQuery.paddingOf(context).left;
+
   @override
   Widget build(BuildContext context) {
+    final safeLeft = MediaQuery.paddingOf(context).left;
+    final safeTop = MediaQuery.paddingOf(context).top;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final isDark = theme.brightness == Brightness.dark;
@@ -72,7 +79,8 @@ class Sidebar extends StatelessWidget {
           ? Duration.zero
           : const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
-      width: collapsed ? collapsedWidth : width,
+      // 背景左右铺满到屏幕边缘，总宽度额外加上左侧安全区，保证内容可用宽度不变
+      width: (collapsed ? collapsedWidth : width) + safeLeft,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: bgColor,
@@ -91,16 +99,16 @@ class Sidebar extends StatelessWidget {
             children: [
               // 品牌头部（折叠按钮已移至顶部窗口栏与红黄绿按钮同行），支持拖拽移动窗口
               if (compact)
-                const DragToMoveArea(
+                DragToMoveArea(
                   child: Padding(
-                    padding: EdgeInsets.only(top: 16, bottom: 14),
+                    padding: EdgeInsets.fromLTRB(safeLeft, 16 + safeTop, 0, 14),
                     child: Center(child: _BrandBadge()),
                   ),
                 )
               else
                 DragToMoveArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 12, 14),
+                    padding: EdgeInsets.fromLTRB(16 + safeLeft, 16 + safeTop, 12, 14),
                     child: Row(
                       children: [
                         const _BrandBadge(),
@@ -126,9 +134,11 @@ class Sidebar extends StatelessWidget {
                 child: Obx(() {
                   final currentRoute = routerController.currentRoute;
                   return ListView(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: compact ? 10 : 12,
-                      vertical: 4,
+                    padding: EdgeInsets.fromLTRB(
+                      (compact ? 10 : 12) + safeLeft,
+                      4,
+                      compact ? 10 : 12,
+                      4,
                     ),
                     children: [
                       for (final item in mainItems)
@@ -169,10 +179,10 @@ class Sidebar extends StatelessWidget {
               // 底部快捷设置入口（播放栏悬浮在右侧内容区，侧栏底部仅保留安全距离）
               Padding(
                 padding: EdgeInsets.fromLTRB(
-                  compact ? 10 : 12,
+                  (compact ? 10 : 12) + safeLeft,
                   0,
                   compact ? 10 : 12,
-                  24 + MediaQuery.paddingOf(context).bottom,
+                  24 + safeBottom,
                 ),
                 child: Obx(
                   () => _SidebarNavTile(

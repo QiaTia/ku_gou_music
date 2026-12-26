@@ -44,6 +44,9 @@ class RequestOptions {
   String? ip;
   String? realIP;
 
+  /// 为 true 时不将非 2xx HTTP 状态视为异常，便于读取错误响应体
+  bool? allowAnyStatus;
+
   /// 响应类型
   ResponseType? responseType;
 
@@ -62,6 +65,7 @@ class RequestOptions {
     this.notSignature,
     this.ip,
     this.realIP,
+    this.allowAnyStatus,
     this.responseType,
   });
 }
@@ -172,6 +176,9 @@ Future<ResponseOptions<T>> createRequest<T>(RequestOptions options) async {
         method: options.method,
         headers: headers,
         responseType: options.responseType,
+        validateStatus: (options.allowAnyStatus ?? false)
+            ? (_) => true
+            : null,
       ),
     );
     // if (response.headers?['ssa-code'] != null) {

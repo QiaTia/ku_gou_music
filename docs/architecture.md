@@ -39,9 +39,10 @@ main()
  ├── JustAudioBackground.init()          # 必须在 runApp 之前
  ├── GetStorage.init()
  ├── Get.putAsync<SongCacheService>(...)  # SongCacheService 最先注册
+ ├── Get.put(AudioService())              # 恢复上次播放队列（restoreSavedQueue）
  └── runApp(MyApp())
       └── initialBinding: MusicBinding()
-           ├── Get.lazyPut(() => AudioService())     # 构造中 Get.find<SongCacheService>()
+           ├── Get.lazyPut(() => AudioService())     # 已注册则跳过；构造中 Get.find<SongCacheService>()
            └── Get.lazyPut(() => MusicController())  # 构造中 Get.find<AudioService>()
 ```
 
@@ -115,6 +116,8 @@ home: Builder(
 - 监听 `audio_session` 中断事件（耳机拔出自动暂停、通话结束恢复）
 
 - 暴露 Rx 状态：`audioState` / `position` / `duration` / `currentSong` / `isBuffering` / `volume` / `loopMode` 等
+
+- **播放队列持久化**：队列变化（增删、切歌、清空、自动下一首）时以 JSON 写入 GetStorage `play_queue`（歌曲元数据 + `currentIndex`）；启动时 `main()` 调用 `restoreSavedQueue()` 恢复上次队列并保持暂停，不自动播放
 
 ### 缓存与历史
 

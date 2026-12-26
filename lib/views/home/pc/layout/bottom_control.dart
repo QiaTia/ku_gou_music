@@ -64,11 +64,12 @@ class BottomControl extends GetView<MusicController> {
             ? 12.0
             : (availableWidth < 1100 ? 16.0 : 20.0);
 
+        final safeRight = MediaQuery.paddingOf(context).right;
         return Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalMargin,
             0,
-            horizontalMargin,
+            horizontalMargin + safeRight,
             bottomGap(context),
           ),
           child: Center(

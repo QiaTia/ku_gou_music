@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -213,6 +214,7 @@ void main() {
     Get.reset();
     fakeCache = _CachedSongCacheService();
     Get.put<SongCacheService>(fakeCache);
+    await GetStorage().remove('play_queue');
   });
 
   tearDown(() async {
@@ -332,6 +334,42 @@ void main() {
       reason: '被取代的旧 setPlaylist 不得再向播放器绑定旧索引',
     );
 
+    await service.player.dispose();
+  });
+
+  test('播放队列持久化：重启后恢复歌曲列表、当前索引与当前歌曲且不自动播放', () async {
+    final (service, _) = await createServices();
+    await service
+        .setPlaylist([_song('song_a'), _song('song_b')], index: 1)
+        .timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(service.currentSong.value?.hash, 'song_b');
+
+    final raw = GetStorage().read<String>('play_queue');
+    expect(raw, isNotNull);
+    final decoded = jsonDecode(raw!) as Map<String, dynamic>;
+    expect(
+      (decoded['songs'] as List).map((e) => (e as Map)['hash']).toList(),
+      ['song_a', 'song_b'],
+    );
+    expect(decoded['currentIndex'], 1);
+
+    // 模拟重启：新建 AudioService 并从本地存储恢复上一条队列
+    final restoredService = AudioService();
+    await restoredService
+        .restoreSavedQueue()
+        .timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    expect(
+      restoredService.songList.map((s) => s.hash).toList(),
+      ['song_a', 'song_b'],
+    );
+    expect(restoredService.currentIndex.value, 1);
+    expect(restoredService.currentSong.value?.hash, 'song_b');
+    expect(restoredService.audioState.value, isNot(AudioState.playing));
+
+    await restoredService.player.dispose();
     await service.player.dispose();
   });
 }

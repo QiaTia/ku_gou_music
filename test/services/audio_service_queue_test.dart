@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -47,13 +48,14 @@ void main() {
     }
   });
 
-  setUp(() {
+  setUp(() async {
     // 依赖注册顺序：SongCacheService -> AudioService
     if (!Get.isRegistered<SongCacheService>()) Get.put(SongCacheService());
     if (!Get.isRegistered<AudioService>()) Get.put(AudioService());
     audioService = Get.find<AudioService>();
     audioService.songList.clear();
     audioService.playlist.clear();
+    await GetStorage().remove('play_queue');
   });
 
   group('AudioService.addAndPlay', () {
@@ -105,6 +107,43 @@ void main() {
 
       expect(audioService.songList.length, 1);
       expect(audioService.playlist.length, 1);
+    });
+  });
+
+  group('AudioService 播放队列持久化', () {
+    test('队列变化会写入本地存储（歌曲与当前索引）', () async {
+      final storage = GetStorage();
+      await audioService.addToQueue(_song('h1'));
+      await audioService.addToQueue(_song('h2'));
+
+      var raw = storage.read<String>('play_queue');
+      expect(raw, isNotNull);
+      var decoded = jsonDecode(raw!) as Map<String, dynamic>;
+      expect(
+        (decoded['songs'] as List).map((e) => (e as Map)['hash']).toList(),
+        ['h1', 'h2'],
+      );
+      expect(decoded['currentIndex'], 0);
+
+      // 当前索引变化（切歌 / 自动下一首）后同样持久化
+      audioService.currentIndex.value = 1;
+      await Future<void>.delayed(Duration.zero);
+      raw = storage.read<String>('play_queue');
+      decoded = jsonDecode(raw!) as Map<String, dynamic>;
+      expect(decoded['currentIndex'], 1);
+    });
+
+    test('清空播放列表后持久化空队列', () async {
+      await audioService.addToQueue(_song('h1'));
+      try {
+        await audioService.clearPlaylist();
+      } catch (_) {
+        // 测试环境无音频平台实现时忽略 stop() 异常
+      }
+      final raw = GetStorage().read<String>('play_queue');
+      expect(raw, isNotNull);
+      final decoded = jsonDecode(raw!) as Map<String, dynamic>;
+      expect(decoded['songs'], isEmpty);
     });
   });
 }
