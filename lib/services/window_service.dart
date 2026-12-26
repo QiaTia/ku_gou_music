@@ -9,7 +9,7 @@ import 'package:ku_gou_music/controllers/settings_controller.dart';
 /// 桌面窗口与系统托盘服务：
 /// - Windows / macOS / Linux 统一隐藏原生标题栏；
 ///   macOS 保留原生红黄绿三按钮，Windows / Linux 隐藏原生按钮并整栏 Flutter 自绘
-/// - 关闭时最小化到托盘与托盘菜单（仅 Windows）
+/// - 关闭窗口时拦截退出并隐藏到托盘（可在设置中关闭），保持后台播放不中断
 class WindowService with WindowListener {
   WindowService._();
 
@@ -29,9 +29,15 @@ class WindowService with WindowListener {
   bool _windowListenerAdded = false;
   final SystemTray _systemTray = SystemTray();
   bool _trayReady = false;
+  Worker? _settingsWorker;
 
   /// 是否最小化到托盘（点击关闭按钮时隐藏而非退出）
   bool _minimizeToTray = true;
+
+  /// 托盘图标：Windows 使用多尺寸 ico，macOS / Linux 使用 png
+  String get _trayIconPath => defaultTargetPlatform == TargetPlatform.windows
+      ? 'assets/app_icon.ico'
+      : 'assets/tray_icon.png';
 
   /// 初始化窗口样式与托盘。必须在 runApp 之前调用。
   Future<void> init({
@@ -47,11 +53,11 @@ class WindowService with WindowListener {
       _windowListenerAdded = true;
     }
 
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      _minimizeToTray = minimizeToTray;
-      // 拦截关闭事件，由 onWindowClose 决定隐藏到托盘还是退出
-      await windowManager.setPreventClose(true);
+    _minimizeToTray = minimizeToTray;
+    // 三端桌面统一拦截关闭事件，由 onWindowClose 决定隐藏到托盘还是退出
+    await windowManager.setPreventClose(true);
 
+    if (defaultTargetPlatform == TargetPlatform.windows) {
       const options = WindowOptions(
         titleBarStyle: TitleBarStyle.hidden,
         windowButtonVisibility: false,
@@ -59,16 +65,6 @@ class WindowService with WindowListener {
       await windowManager.waitUntilReadyToShow(options, () async {
         await windowManager.show();
         await windowManager.focus();
-      });
-
-      await _setupTray(customTrayMenu: customTrayMenu);
-
-      // 托盘菜单样式/关闭行为变化时实时生效
-      final settings = Get.find<SettingsController>();
-      ever(settings.values, (_) {
-        final trayStyle = settings.values['customTrayMenu'] ?? 'native';
-        _setupTray(customTrayMenu: trayStyle == 'custom');
-        _minimizeToTray = settings.values['minimizeToTray'] == 'on';
       });
     } else {
       // macOS / Linux 窗口已由 Runner 显示，直接切换为隐藏标题栏。
@@ -80,19 +76,45 @@ class WindowService with WindowListener {
         windowButtonVisibility: isMac,
       );
     }
+
+    await _setupTray(customTrayMenu: customTrayMenu);
+
+    // 托盘菜单样式 / 关闭行为变化时实时生效
+    final settings = Get.find<SettingsController>();
+    _settingsWorker?.dispose();
+    _settingsWorker = ever(settings.values, (_) {
+      final trayStyle = settings.values['customTrayMenu'] ?? 'native';
+      _setupTray(customTrayMenu: trayStyle == 'custom');
+      _minimizeToTray = settings.values['minimizeToTray'] == 'on';
+    });
+  }
+
+  /// 释放监听与设置订阅（应用退出或测试清理时调用）
+  Future<void> dispose() async {
+    _settingsWorker?.dispose();
+    _settingsWorker = null;
+    if (_windowListenerAdded) {
+      windowManager.removeListener(this);
+      _windowListenerAdded = false;
+    }
+    _trayReady = false;
+    _minimizeToTray = true;
   }
 
   // ==================== 托盘 ====================
 
-  Future<void> _setupTray({required bool customTrayMenu}) async {
+  Future<bool> _setupTray({required bool customTrayMenu}) async {
     try {
       if (!_trayReady) {
-        await _systemTray.initSystemTray(
-          title: 'KugouMusic',
-          iconPath: 'assets/app_icon.ico',
+        final ok = await _systemTray.initSystemTray(
+          // macOS 菜单栏仅显示图标，避免标题文本占用菜单栏空间
+          title: defaultTargetPlatform == TargetPlatform.macOS
+              ? ''
+              : 'KugouMusic',
+          iconPath: _trayIconPath,
           toolTip: '酷狗音乐'.tr,
         );
-        _trayReady = true;
+        if (!ok) return false;
         _systemTray.registerSystemTrayEventHandler((eventName) {
           if (eventName == 'leftMouseUp') {
             // 左键单击：唤起主界面
@@ -101,10 +123,13 @@ class WindowService with WindowListener {
             _systemTray.popUpContextMenu();
           }
         });
+        _trayReady = true;
       }
       await _systemTray.setContextMenu(_buildTrayMenu(customTrayMenu));
+      return _trayReady;
     } catch (e) {
       debugPrint('⚠️ 系统托盘初始化失败: $e');
+      return false;
     }
   }
 
@@ -149,9 +174,16 @@ class WindowService with WindowListener {
     return items;
   }
 
-  void _showMainWindow() {
-    windowManager.show();
-    windowManager.focus();
+  Future<void> _showMainWindow() async {
+    try {
+      await windowManager.show();
+      if (await windowManager.isMinimized()) {
+        await windowManager.restore();
+      }
+      await windowManager.focus();
+    } catch (e) {
+      debugPrint('显示主窗口失败: $e');
+    }
   }
 
   // ==================== 全屏 ====================
@@ -189,12 +221,15 @@ class WindowService with WindowListener {
 
   @override
   void onWindowClose() async {
-    // 仅 Windows 开启了 preventClose，由这里决定隐藏到托盘还是退出；
-    // macOS/Linux 不拦截关闭，沿用系统默认行为。
-    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    // 三端桌面均开启了 preventClose，由这里决定隐藏到托盘还是退出
     if (_minimizeToTray) {
-      // 隐藏到托盘，播放不中断
-      await windowManager.hide();
+      if (_trayReady) {
+        // 隐藏到托盘，播放不中断
+        await windowManager.hide();
+      } else {
+        // 托盘不可用时退化为最小化，保证窗口可恢复且后台播放继续
+        await windowManager.minimize();
+      }
     } else {
       await exitApp();
     }

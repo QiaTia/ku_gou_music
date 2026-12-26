@@ -86,6 +86,9 @@ class LocalRouterController extends GetxController {
 
   String get currentRoute => _currentRoute.value;
   RxString get currentRouteRx => _currentRoute;
+
+  /// 根 Navigator 上当前打开的独立页面（如 /settings），用于侧栏选中态
+  final RxString activeOverlayRoute = ''.obs;
   RxBool canBack = false.obs;
 
   List<String> get routeNames => _routeMap.value.keys.toList();
@@ -126,4 +129,26 @@ class LocalRouterController extends GetxController {
   }
 
   WidgetBuilder? get currentPage => _routeMap.value[currentRoute];
+}
+
+/// 同步根 Navigator 上二级页面（设置/搜索等）的打开状态，供侧栏选中态使用。
+class ShellOverlayRouteObserver extends NavigatorObserver {
+  static const _overlayRoutes = {'/settings', '/search'};
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _sync(route);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _sync(previousRoute);
+  }
+
+  void _sync(Route<dynamic>? route) {
+    if (!Get.isRegistered<LocalRouterController>()) return;
+    final name = route?.settings.name ?? '';
+    Get.find<LocalRouterController>().activeOverlayRoute.value =
+        _overlayRoutes.contains(name) ? name : '';
+  }
 }

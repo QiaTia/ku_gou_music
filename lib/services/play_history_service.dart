@@ -309,11 +309,8 @@ class PlayHistoryService {
   /// 添加歌曲播放记录
   Future<void> addSong(SongPlayHistory song) async {
     final list = _getSongs();
-    // 按 key（优先 hash）去重，避免 audio_id 为 0 的不同歌曲互相覆盖
-    list.removeWhere(
-      (item) =>
-          item.key == song.key || (song.hash.isEmpty && item.id == song.id),
-    );
+    // 严格按规范 key（优先 hash）去重，避免 audio_id 为 0 的不同歌曲互相覆盖
+    list.removeWhere((item) => item.key == song.key);
     list.insert(0, song);
     // 限制数量
     if (list.length > maxCacheCount) {
@@ -330,13 +327,32 @@ class PlayHistoryService {
     if (raw == null || raw.isEmpty) return [];
     try {
       final List<dynamic> jsonList = jsonDecode(raw);
-      return jsonList
+      final songs = jsonList
           .map((e) => SongPlayHistory.fromJson(e as Map<String, dynamic>))
           .toList();
+      return _migrateAndDedupSongs(songs);
     } catch (e) {
       print('读取歌曲播放记录失败: $e'.tr);
       return [];
     }
+  }
+
+  /// 迁移旧版本记录并按规范 key 去重：
+  /// - 旧记录缺 hash 且同 id 已有带 hash 记录时，判定为同一首歌的旧格式并丢弃；
+  /// - 其余按 key 去重，保留靠前（播放时间较新）的记录。
+  List<SongPlayHistory> _migrateAndDedupSongs(List<SongPlayHistory> songs) {
+    final hashedIds = songs
+        .where((s) => s.hash.isNotEmpty && s.id.isNotEmpty && s.id != '0')
+        .map((s) => s.id)
+        .toSet();
+    final seen = <String>{};
+    final result = <SongPlayHistory>[];
+    for (final song in songs) {
+      if (song.hash.isEmpty && hashedIds.contains(song.id)) continue;
+      if (!seen.add(song.key)) continue;
+      result.add(song);
+    }
+    return result;
   }
 
   Future<void> _saveSongs(List<SongPlayHistory> list) async {
@@ -344,10 +360,14 @@ class PlayHistoryService {
     await _storage.write(_songsKey, jsonEncode(jsonList));
   }
 
-  /// 删除歌曲记录（兼容传 id 或 key）
+  /// 删除歌曲记录（兼容传规范 key 或旧版业务 id，id='0' 不是有效标识）
   Future<void> removeSongs(List<String> ids) async {
     final list = _getSongs();
-    list.removeWhere((item) => ids.contains(item.id) || ids.contains(item.key));
+    list.removeWhere(
+      (item) =>
+          ids.contains(item.key) ||
+          (item.id.isNotEmpty && item.id != '0' && ids.contains(item.id)),
+    );
     await _saveSongs(list);
   }
 

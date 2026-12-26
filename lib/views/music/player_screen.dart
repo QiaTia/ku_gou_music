@@ -15,6 +15,7 @@ import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
     show SongItemStruct;
 import 'package:ku_gou_music/views/playlist/playlist.dart'
     show collectSongToLike;
+import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 import '../../controllers/music_controller.dart';
@@ -85,11 +86,30 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
               accent: _accent(context),
             ),
             SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final w = constraints.maxWidth;
-                  if (w < 600) return _buildPhoneLayout(context);
-                  return _buildSplitLayout(context, isWide: w >= 960);
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  WindowService.fullScreenNotifier,
+                  DesktopWindowBridge.immersiveTopBar,
+                ]),
+                builder: (context, _) {
+                  // 桌面非全屏沉浸模式下，窗口栏透明叠在播放页顶部：
+                  // 让内容整体下移一个栏高，避免返回按钮与左上角窗口按钮重叠。
+                  final topInset =
+                      WindowService.isDesktop &&
+                          DesktopWindowBridge.immersiveTopBar.value &&
+                          !WindowService.fullScreenNotifier.value
+                      ? DesktopTitleBar.barHeight
+                      : 0.0;
+                  return Padding(
+                    padding: EdgeInsets.only(top: topInset),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final w = constraints.maxWidth;
+                        if (w < 600) return _buildPhoneLayout(context);
+                        return _buildSplitLayout(context, isWide: w >= 960);
+                      },
+                    ),
+                  );
                 },
               ),
             ),

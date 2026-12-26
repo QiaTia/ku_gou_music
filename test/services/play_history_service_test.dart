@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_storage/get_storage.dart';
@@ -144,6 +145,76 @@ void main() {
       songs = service.getSongs();
       expect(songs.length, 1);
       expect(songs.single.name, '歌曲B');
+
+      // '0' 不是有效业务 id，不能误删剩余 id='0' 的记录
+      await service.removeSongs(['0']);
+      expect(service.getSongs().length, 1);
+    });
+
+    test('无 hash 且 id 为 0 的新歌不会误删其他 id 为 0 的记录', () async {
+      final hashed = SongPlayHistory(
+        id: '0',
+        name: '有hash的歌',
+        cover: '',
+        playTime: 1000,
+        hash: 'hashA',
+        author: '歌手A',
+      );
+      final noHash = SongPlayHistory(
+        id: '0',
+        name: '无hash的歌',
+        cover: '',
+        playTime: 2000,
+        hash: '',
+        author: '歌手B',
+      );
+      await service.addSong(hashed);
+      await service.addSong(noHash);
+
+      final songs = service.getSongs();
+      expect(songs.length, 2);
+      expect(songs.map((s) => s.key), containsAll(['song:hashA', 'song:0']));
+    });
+
+    test('加载旧格式（缺 hash）记录时会与同 id 的带 hash 记录合并', () async {
+      await GetStorage().write(
+        'play_history_songs',
+        jsonEncode([
+          {
+            'id': '7',
+            'name': '晴天',
+            'cover': '',
+            'playTime': 1000,
+            'type': 'song',
+            'hash': '',
+            'author': '周杰伦',
+            'timelen': 0,
+            'privilege': 0,
+            'isSq': false,
+            'isHq': false,
+            'mvhash': '',
+          },
+          {
+            'id': '7',
+            'name': '晴天',
+            'cover': '',
+            'playTime': 2000,
+            'type': 'song',
+            'hash': 'hash7',
+            'author': '周杰伦',
+            'timelen': 269,
+            'privilege': 0,
+            'isSq': false,
+            'isHq': false,
+            'mvhash': '',
+          },
+        ]),
+      );
+
+      final songs = service.getSongs();
+      expect(songs.length, 1);
+      expect(songs.single.hash, 'hash7');
+      expect(songs.single.playTime, 2000);
     });
 
     test('清空所有歌曲记录', () async {

@@ -126,11 +126,15 @@ void main() {
     expect(find.text('音质选择'), findsOneWidget);
 
     final settings = Get.find<SettingsController>();
-    final cardText = find.text('启动问候语');
+    final cardText = find.text('平衡音频响度');
     expect(cardText, findsOneWidget);
+    final beforeToggle = settings.values['loudnessNormalization'];
     await tester.tap(cardText);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(settings.values['greetings'], 'on');
+    expect(
+      settings.values['loudnessNormalization'],
+      beforeToggle == 'on' ? 'off' : 'on',
+    );
 
     // 点击顶栏返回按钮 pop 根路由，壳层原样恢复
     await tester.tap(find.byKey(const ValueKey('settingsBackButton')));
@@ -213,7 +217,7 @@ void main() {
 
     await tester.tap(find.text('系统').first);
     await _pumpFrames(tester, 8);
-    expect(find.text('开机自启动'), findsOneWidget);
+    expect(find.text('禁用GPU加速(重启生效)'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('恢复出厂设置'),

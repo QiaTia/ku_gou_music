@@ -15,10 +15,12 @@ import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
 /// 避免单测环境触发真实 just_audio 平台通道与网络请求
 class _FakeAudioService extends AudioService {
   @override
-  Future<void> setPlaylist(List<SongItemStruct> songs, {int index = 0}) async {}
+  Future<void> setPlaylist(List<SongItemStruct> songs, {int index = 0}) async {
+    songList.assignAll(songs);
+  }
 
   @override
-  Future<bool> playSongAtIndex(int index) async => false;
+  Future<bool> playSongAtIndex(int index) async => true;
 
   @override
   Future<void> play() async {}
@@ -170,8 +172,8 @@ void main() {
       controller.selectAll();
 
       expect(controller.selectedIds.length, 2);
-      expect(controller.selectedIds.contains('1'), true);
-      expect(controller.selectedIds.contains('2'), true);
+      expect(controller.selectedIds.contains('song:hash1'), true);
+      expect(controller.selectedIds.contains('song:hash2'), true);
     });
 
     test('deselectAll 应该清空选中项', () {
@@ -226,7 +228,7 @@ void main() {
       );
 
       controller.loadHistory();
-      controller.selectedIds.add('1');
+      controller.selectedIds.add('song:hash1');
       await controller.deleteSelected();
 
       expect(controller.songHistory.length, 1);

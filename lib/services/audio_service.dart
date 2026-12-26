@@ -264,7 +264,7 @@ class AudioService extends GetxService {
 
   Future<void> setPlaylist(List<SongItemStruct> songs, {int index = 0}) async {
     // 使旧的后台预加载任务失效，避免它们用旧索引污染新播放列表
-    _playlistGeneration++;
+    final generation = ++_playlistGeneration;
     // 递增代数已使旧预加载结果失效，无需阻塞等待旧任务完成
     _inflightPrefetches.clear();
     isLoadingIndices = false;
@@ -272,25 +272,31 @@ class AudioService extends GetxService {
     playlist.clear();
     songList.assignAll(songs);
     _loadedHashes.clear();
-    playlist = List.generate(
+    final sources = List<AudioSource>.generate(
       songs.length,
       (i) => _generateSilenceSource(songs[i]),
     );
+    playlist = sources;
     // 💡 核心 2：使用新版 API 绑定列表
-    if (songs.isNotEmpty) {
-      currentSong.value = songs[index];
-      currentIndex.value = index;
-      await _prefetchSong(songs[index]);
-      await _withPlayerLock(() async {
-        await player.setAudioSources(
-          playlist,
-          initialIndex: index,
-          initialPosition: Duration.zero,
-          shuffleOrder: DefaultShuffleOrder(),
-        );
-        await player.seek(Duration.zero, index: index);
-      });
+    if (songs.isEmpty || index < 0 || index >= songs.length) {
+      currentSong.value = null;
+      currentIndex.value = 0;
+      return;
     }
+    currentSong.value = songs[index];
+    currentIndex.value = index;
+    await _prefetchSong(songs[index]);
+    await _withPlayerLock(() async {
+      // 锁内再次校验代次并使用本请求的 sources 快照，避免旧请求用新歌单配旧索引
+      if (generation != _playlistGeneration) return;
+      await player.setAudioSources(
+        sources,
+        initialIndex: index,
+        initialPosition: Duration.zero,
+        shuffleOrder: DefaultShuffleOrder(),
+      );
+      await player.seek(Duration.zero, index: index);
+    });
   }
 
   /// 下发播放指令并立即返回。
@@ -405,6 +411,7 @@ class AudioService extends GetxService {
   Future<bool> playSongAtIndex(int index) async {
     if (index < 0 || index >= songList.length) return false;
     final intent = ++_playIntentGeneration;
+    final generation = _playlistGeneration;
     final targetSong = songList[index];
     // 先同步当前歌曲与索引，底部栏立即响应点击，网络取址在后台进行
     currentSong.value = targetSong;
@@ -416,6 +423,7 @@ class AudioService extends GetxService {
     }
     try {
       await _withPlayerLock(() async {
+        if (generation != _playlistGeneration) return;
         final targetIndex = songList.indexWhere(
           (s) => s.hash == targetSong.hash,
         );
@@ -432,6 +440,8 @@ class AudioService extends GetxService {
           await player.seek(Duration.zero, index: targetIndex);
         }
       });
+      // 已切换歌单（代次变化）时不得继续开播旧歌曲
+      if (generation != _playlistGeneration) return false;
       // 取址/排队期间若用户已点击暂停（或切了别的歌），只完成资源准备，不强行开播
       if (intent == _playIntentGeneration) {
         _startPlayerPlayback();

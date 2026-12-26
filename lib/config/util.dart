@@ -166,7 +166,7 @@ String getGuid() {
 /// 
 /// 返回：当提供完整的 opt.key 和 opt.iv 时返回加密后的十六进制字符串，
 /// 否则返回包含加密字符串和生成密钥的 Map
-T cryptoAesEncrypt<T>(T data, {String? key, String? iv}) {
+dynamic cryptoAesEncrypt(dynamic data, {String? key, String? iv}) {
   // 处理输入数据
   String dataStr = data is Map || data is List
       ? jsonEncode(data)
@@ -194,12 +194,12 @@ T cryptoAesEncrypt<T>(T data, {String? key, String? iv}) {
   
   // 返回结果
   if (key != null && iv != null) {
-    return encrypted.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join() as T;
+    return encrypted.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
   return {
     'str': encrypted.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
     'key': tempKey!
-  } as T;
+  };
 }
 
 /// AES 解密

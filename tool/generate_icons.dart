@@ -47,7 +47,12 @@ void main() {
     ..writeAsBytesSync(winIco, flush: true);
   File('assets/app_icon.ico')
     ..writeAsBytesSync(winIco, flush: true);
-  stdout.writeln('Windows ICO 已写入 windows/runner/resources 与 assets/');
+  // macOS / Linux 系统托盘图标（squircle 风格小尺寸 PNG）
+  File('assets/tray_icon.png').writeAsBytesSync(
+    encodePng(buildSquircle(master, 64, 0.22), level: 9),
+    flush: true,
+  );
+  stdout.writeln('Windows ICO 与托盘 PNG 已写入 windows/runner/resources 与 assets/');
 
   // 保存透明底唱片主体素材，便于后续复用
   final vinylCutout = buildVinylCutout(master, disc, 1024);

@@ -335,7 +335,8 @@ void main() {
         '2天前',
       );
       expect(formatHistoryDuration(269000), '4:29');
-      expect(formatHistoryDuration(269), '4:29');
+      expect(formatHistoryDuration(0), '');
+      expect(formatHistoryDuration(3661000), '61:01');
     });
 
     testWidgets('320/360 窄屏与横屏矮屏在列表和编辑模式下均无溢出', (WidgetTester tester) async {

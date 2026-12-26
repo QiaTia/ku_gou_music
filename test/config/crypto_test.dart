@@ -193,7 +193,7 @@ void main() {
     });
 
     test('不指定 key 时返回 Map 包含 str 和 key', () {
-      final result = cryptoAesEncrypt<Map<String, dynamic>>('test data');
+      final result = cryptoAesEncrypt('test data');
       expect(result.containsKey('str'), true);
       expect(result.containsKey('key'), true);
       expect(result['str'].length, greaterThan(0));
@@ -212,8 +212,12 @@ void main() {
     });
 
     test('不指定 iv 时使用 key 的 MD5 派生', () {
-      final encrypted = cryptoAesEncrypt('test', key: 'mykey12345678901');
-      final decrypted = cryptoAesDecrypt(encrypted as String, 'mykey12345678901');
+      final encrypted =
+          cryptoAesEncrypt('test', key: 'mykey12345678901') as Map;
+      final decrypted = cryptoAesDecrypt(
+        encrypted['str'] as String,
+        'mykey12345678901',
+      );
       expect(decrypted, 'test');
     });
   });

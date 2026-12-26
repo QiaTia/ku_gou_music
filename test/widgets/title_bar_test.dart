@@ -114,6 +114,7 @@ void main() {
       WindowService.fullScreenNotifier.value = false;
       DesktopWindowBridge.sidebarCollapsed.value = false;
       DesktopWindowBridge.sidebarVisible.value = true;
+      DesktopWindowBridge.immersiveTopBar.value = false;
       DesktopWindowBridge.sidebarOnToggle = null;
     });
 
@@ -122,6 +123,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
       DesktopWindowBridge.sidebarCollapsed.value = false;
       DesktopWindowBridge.sidebarVisible.value = true;
+      DesktopWindowBridge.immersiveTopBar.value = false;
       DesktopWindowBridge.sidebarOnToggle = null;
     });
 
@@ -244,6 +246,7 @@ void main() {
               DesktopWindowFrame(child: child ?? const SizedBox.shrink()),
           routes: {
             '/settings': (_) => const Scaffold(body: Text('settings-page')),
+            '/player': (_) => const Scaffold(body: Text('player-page')),
           },
           home: const Scaffold(body: Text('shell-page')),
         ),
@@ -271,6 +274,26 @@ void main() {
       Navigator.of(tester.element(find.text('settings-page'))).pop();
       await tester.pumpAndSettle();
       expect(toggleFinder, findsOneWidget);
+      expect(DesktopWindowBridge.immersiveTopBar.value, isFalse);
+
+      // 进入播放页：折叠按钮隐藏，窗口栏切换为沉浸式透明背景
+      Navigator.of(
+        tester.element(find.text('shell-page')),
+      ).pushNamed('/player');
+      await tester.pumpAndSettle();
+      expect(DesktopWindowBridge.immersiveTopBar.value, isTrue);
+      expect(toggleFinder, findsNothing);
+      final barContainer = tester.widget<AnimatedContainer>(
+        find.byKey(const ValueKey('desktopCustomTitleBar')),
+      );
+      expect(
+        (barContainer.decoration as BoxDecoration?)?.color,
+        Colors.transparent,
+      );
+
+      Navigator.of(tester.element(find.text('player-page'))).pop();
+      await tester.pumpAndSettle();
+      expect(DesktopWindowBridge.immersiveTopBar.value, isFalse);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     });

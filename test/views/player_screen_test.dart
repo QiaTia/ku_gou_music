@@ -14,6 +14,7 @@ import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/services/window_service.dart';
 import 'package:ku_gou_music/views/music/player_screen.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
+import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 SongItemStruct _song(String hash, String name) => SongItemStruct(
@@ -79,6 +80,7 @@ void main() {
 
   tearDown(() {
     WindowService.fullScreenNotifier.value = false;
+    DesktopWindowBridge.immersiveTopBar.value = false;
     Get.find<AudioService>().songList.clear();
     Get.find<AudioService>().currentSong.value = null;
   });
@@ -253,6 +255,60 @@ void main() {
       expect(find.byType(LyricView), findsNothing);
       expect(find.text('暂无播放'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('桌面播放页沉浸标题栏透明悬浮且不遮挡返回按钮', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      try {
+        WindowService.fullScreenNotifier.value = false;
+        DesktopWindowBridge.immersiveTopBar.value = true;
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          GetMaterialApp(
+            builder: (context, child) =>
+                DesktopWindowFrame(child: child ?? const SizedBox.shrink()),
+            home: const MusicPlayerScreen(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(tester.takeException(), isNull);
+
+        // 播放页铺满全窗口，氛围背景一直延伸到窗口顶边
+        var playerRect = tester.getRect(find.byType(MusicPlayerScreen));
+        expect(playerRect.top, 0);
+        expect(playerRect.height, 800);
+
+        // 标题栏透明悬浮在顶部 0~28px 区域
+        final barFinder = find.byKey(const ValueKey('desktopCustomTitleBar'));
+        final barRect = tester.getRect(barFinder);
+        expect(barRect.top, 0);
+        expect(barRect.height, DesktopTitleBar.barHeight);
+        final barContainer = tester.widget<AnimatedContainer>(barFinder);
+        final decoration = barContainer.decoration as BoxDecoration?;
+        expect(decoration?.color, Colors.transparent);
+
+        // 返回按钮下移至窗口控制行下方，避免与 macOS 原生按钮重叠
+        final backButtonTop = tester
+            .getTopLeft(find.byIcon(Icons.arrow_back_rounded))
+            .dy;
+        expect(backButtonTop, greaterThanOrEqualTo(DesktopTitleBar.barHeight));
+
+        // 退出沉浸状态后恢复普通不透明栏占位，播放页回到栏下方
+        DesktopWindowBridge.immersiveTopBar.value = false;
+        await tester.pump(); // 启动 AnimatedPadding 动画帧
+        await tester.pump(const Duration(milliseconds: 500)); // 推进至动画完成
+        playerRect = tester.getRect(find.byType(MusicPlayerScreen));
+        expect(playerRect.top, DesktopTitleBar.barHeight);
+        expect(tester.takeException(), isNull);
+      } finally {
+        // testWidgets 结束前会先校验 foundation 调试变量，不能只依赖 addTearDown
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 }

@@ -183,7 +183,8 @@ class Sidebar extends StatelessWidget {
                       route: '/settings',
                       onTap: () => routerController.navigateTo('/settings'),
                     ),
-                    selected: routerController.currentRoute == '/settings',
+                    selected: routerController.currentRoute == '/settings' ||
+                        routerController.activeOverlayRoute.value == '/settings',
                     compact: compact,
                   ),
                 ),

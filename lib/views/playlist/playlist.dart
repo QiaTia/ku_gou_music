@@ -121,7 +121,10 @@ void startPlaylistPlaybackAndOpenPlayer({
   unawaited(() async {
     try {
       await musicController.loadPlaylistMusic(songs, index: startIndex);
-      if (requestId != _playlistPlayGeneration) return;
+      if (requestId != _playlistPlayGeneration ||
+          startIndex >= musicController.playlist.length) {
+        return;
+      }
       final ok = await musicController.playSong(startIndex);
       if (requestId != _playlistPlayGeneration) return;
       if (!ok) {

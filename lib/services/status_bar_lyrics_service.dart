@@ -87,7 +87,9 @@ class StatusBarLyricsService extends GetxController {
   Timer? _retryTimer;
   int _retryTicks = 0;
   int _networkRetries = 0;
-  bool _retryFetching = false;
+  /// 当前在网络重试中的歌词加载代次；null 表示无在途重试
+  int? _retryFetchToken;
+  String? _lastLanguage;
 
   String _lastSentText = '';
   String _lastSentTooltip = '';
@@ -114,7 +116,17 @@ class StatusBarLyricsService extends GetxController {
       _channel.setMethodCallHandler(_handleNativeCall);
     }
 
-    _workers.add(ever(_settings.values, (_) => _syncEnabledFromSettings()));
+    _lastLanguage = _settings.values['language'];
+    _workers.add(ever(_settings.values, (_) {
+      final language = _settings.values['language'];
+      final languageChanged = language != _lastLanguage;
+      _lastLanguage = language;
+      _syncEnabledFromSettings();
+      // 语言切换时强制下发新 labels，避免菜单仍显示旧语言
+      if (languageChanged && _enabled && _supported) {
+        _pushUpdate(force: true);
+      }
+    }));
     _workers.add(
       ever(_music.audioService.currentSong, (_) => _onSongChanged()),
     );
@@ -146,6 +158,7 @@ class StatusBarLyricsService extends GetxController {
 
     if (!effective) {
       _loadToken++;
+      _retryFetchToken = null;
       _stopRetryTimer();
       _lines = const [];
       _lastSentText = '';
@@ -213,8 +226,10 @@ class StatusBarLyricsService extends GetxController {
     _retryTimer?.cancel();
     _retryTicks = 0;
     _networkRetries = 0;
+    _retryFetchToken = null;
+    final token = _loadToken;
     _retryTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (!_enabled || _music.currentSong?.hash != hash) {
+      if (!_enabled || token != _loadToken || _music.currentSong?.hash != hash) {
         _stopRetryTimer();
         return;
       }
@@ -234,13 +249,17 @@ class StatusBarLyricsService extends GetxController {
         }
       }
       // 缓存仍为空时有限次数重新触发共享加载，避免偶发网络失败卡整首歌。
-      if (_networkRetries < 3 && !_retryFetching) {
+      if (_networkRetries < 3 && _retryFetchToken != token) {
         _networkRetries++;
-        _retryFetching = true;
+        _retryFetchToken = token;
         _cache
             .loadOrFetch(hash)
             .then((raw) {
-              if (!_enabled || _music.currentSong?.hash != hash) return;
+              if (!_enabled ||
+                  token != _loadToken ||
+                  _music.currentSong?.hash != hash) {
+                return;
+              }
               final parsed = parseStatusBarLyric(raw ?? '');
               if (parsed.isNotEmpty) {
                 _lines = parsed;
@@ -248,7 +267,9 @@ class StatusBarLyricsService extends GetxController {
                 _pushUpdate(force: true);
               }
             })
-            .whenComplete(() => _retryFetching = false);
+            .whenComplete(() {
+              if (_retryFetchToken == token) _retryFetchToken = null;
+            });
       }
     });
   }
@@ -256,6 +277,7 @@ class StatusBarLyricsService extends GetxController {
   void _stopRetryTimer() {
     _retryTimer?.cancel();
     _retryTimer = null;
+    _retryFetchToken = null;
   }
 
   void _pushUpdate({bool force = false}) {
@@ -342,8 +364,8 @@ class StatusBarLyricsService extends GetxController {
         unawaited(_music.nextSong());
         break;
       case 'disable':
+        // setValue 触发 ever(_settings.values) → _syncEnabledFromSettings，无需重复调用
         _settings.setValue('statusBarLyrics', 'off');
-        unawaited(_applyEnabled(false));
         break;
     }
   }

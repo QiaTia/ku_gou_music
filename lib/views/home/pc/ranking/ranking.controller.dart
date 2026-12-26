@@ -406,6 +406,7 @@ class DiscoverNewAlbumController extends GetxController {
 
   final _typeKeyMap = {'1': 'chn', '2': 'eur', '3': 'jpn', '4': 'kor'};
   Map<String, List<DiscoverAlbum>> _allAlbums = {};
+  int _albumRequestId = 0;
 
   @override
   void onInit() {
@@ -414,18 +415,21 @@ class DiscoverNewAlbumController extends GetxController {
   }
 
   Future<void> fetchNewAlbums() async {
+    final requestId = ++_albumRequestId;
     isLoading.value = true;
     isFailed.value = false;
     try {
       final result = await getDiscoverNewAlbums();
+      if (isClosed || requestId != _albumRequestId) return;
       _allAlbums = result;
       _applyFilter();
       isFailed.value = albums.isEmpty;
     } catch (e) {
+      if (isClosed || requestId != _albumRequestId) return;
       print('⚠️ 获取新碟上架失败: $e'.tr);
       isFailed.value = true;
     } finally {
-      isLoading.value = false;
+      if (!isClosed && requestId == _albumRequestId) isLoading.value = false;
     }
   }
 
@@ -458,6 +462,7 @@ class DiscoverNewSongController extends GetxController {
   final currentSongPage = 1.obs;
   final totalSongPages = 1.obs;
   final totalSongCount = 0.obs;
+  int _songRequestId = 0;
 
   @override
   void onInit() {
@@ -485,6 +490,7 @@ class DiscoverNewSongController extends GetxController {
   }
 
   Future<void> fetchNewSongs() async {
+    final requestId = ++_songRequestId;
     isLoading.value = true;
     isFailed.value = false;
     try {
@@ -492,16 +498,16 @@ class DiscoverNewSongController extends GetxController {
         page: currentSongPage.value,
         pagesize: newSongPageSize,
       );
-      if (isClosed) return;
+      if (isClosed || requestId != _songRequestId) return;
       newSongs.value = result.songs;
       totalSongCount.value = result.total;
       totalSongPages.value = max(1, (result.total / newSongPageSize).ceil());
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || requestId != _songRequestId) return;
       print('⚠️ 获取新歌速递失败: $e'.tr);
       isFailed.value = true;
     } finally {
-      if (!isClosed) isLoading.value = false;
+      if (!isClosed && requestId == _songRequestId) isLoading.value = false;
     }
   }
 

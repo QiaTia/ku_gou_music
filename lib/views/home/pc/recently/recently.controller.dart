@@ -268,10 +268,10 @@ class RecentlyController extends GetxController {
   }
 }
 
-/// 历史时长格式化：兼容毫秒（播放器 timelen）与秒（部分历史数据源）两种单位
+/// 历史时长格式化：timelen 统一以毫秒存储（与 SongItemStruct.timelen 一致）
 String formatHistoryDuration(int timelen) {
   if (timelen <= 0) return '';
-  final seconds = timelen > 10000 ? (timelen / 1000).round() : timelen;
+  final seconds = (timelen / 1000).round();
   final m = seconds ~/ 60;
   final s = (seconds % 60).toString().padLeft(2, '0');
   return '$m:$s';

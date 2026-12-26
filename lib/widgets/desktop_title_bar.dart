@@ -14,6 +14,9 @@ class DesktopWindowBridge {
 
   /// 当前根路由是否展示主侧栏（进入设置/搜索/登录等独立页面时为 false）
   static final ValueNotifier<bool> sidebarVisible = ValueNotifier<bool>(true);
+
+  /// 当前根路由是否使用沉浸式透明叠加标题栏（桌面播放页 /player，非全屏模式）
+  static final ValueNotifier<bool> immersiveTopBar = ValueNotifier<bool>(false);
   static VoidCallback? sidebarOnToggle;
 }
 
@@ -27,28 +30,32 @@ class DesktopWindowRouteObserver extends NavigatorObserver {
     return name == null || name == Navigator.defaultRouteName;
   }
 
+  static bool _usesImmersiveTopBar(Route<dynamic>? route) =>
+      WindowService.isDesktop && route?.settings.name == '/player';
+
+  static void _syncFromRoute(Route<dynamic>? route) {
+    DesktopWindowBridge.sidebarVisible.value = _showsMainSidebar(route);
+    DesktopWindowBridge.immersiveTopBar.value = _usesImmersiveTopBar(route);
+  }
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    DesktopWindowBridge.sidebarVisible.value = _showsMainSidebar(route);
+    _syncFromRoute(route);
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    DesktopWindowBridge.sidebarVisible.value = _showsMainSidebar(previousRoute);
+    _syncFromRoute(previousRoute);
   }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    DesktopWindowBridge.sidebarVisible.value = _showsMainSidebar(newRoute);
+    _syncFromRoute(newRoute);
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (previousRoute != null) {
-      DesktopWindowBridge.sidebarVisible.value = _showsMainSidebar(
-        previousRoute,
-      );
-    }
+    _syncFromRoute(previousRoute);
   }
 }
 
@@ -74,32 +81,62 @@ class DesktopWindowFrame extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: WindowService.fullScreenNotifier,
       builder: (context, isFullScreen, _) {
-        return _DesktopTopBarScope(
-          // Offstage 占位保持 Expanded/Navigator 的槽位不变，避免全屏切换时重建路由子树。
-          child: Column(
-            children: [
-              Offstage(
-                offstage: isFullScreen,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: 1),
-                  duration: _motionDuration(
-                    context,
-                    const Duration(milliseconds: 480),
-                  ),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, t, child) => Opacity(
-                    opacity: t,
-                    child: Transform.translate(
-                      offset: Offset(0, -10 * (1 - t)),
+        return ValueListenableBuilder<bool>(
+          valueListenable: DesktopWindowBridge.immersiveTopBar,
+          builder: (context, immersive, _) {
+            final showBar = !isFullScreen;
+            // 普通路由为标题栏让出 28px；沉浸播放页与全屏模式下内容铺满全窗口。
+            // Navigator 始终处于同一个 Positioned.fill 槽位，切换时只改顶部 padding，
+            // 不会换位或重建路由子树。
+            final topInset = (showBar && !immersive)
+                ? DesktopTitleBar.barHeight
+                : 0.0;
+
+            return _DesktopTopBarScope(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: AnimatedPadding(
+                      duration: isFullScreen
+                          ? Duration.zero
+                          : _motionDuration(
+                              context,
+                              const Duration(milliseconds: 280),
+                            ),
+                      curve: Curves.easeOutCubic,
+                      padding: EdgeInsets.only(top: topInset),
                       child: child,
                     ),
                   ),
-                  child: const DesktopTitleBar(),
-                ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: DesktopTitleBar.barHeight,
+                    child: Offstage(
+                      offstage: !showBar,
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: _motionDuration(
+                          context,
+                          const Duration(milliseconds: 480),
+                        ),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, t, child) => Opacity(
+                          opacity: t,
+                          child: Transform.translate(
+                            offset: Offset(0, -10 * (1 - t)),
+                            child: child,
+                          ),
+                        ),
+                        child: DesktopTitleBar(immersive: immersive),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              Expanded(child: child),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -119,7 +156,10 @@ class _DesktopTopBarScope extends InheritedWidget {
 /// - Windows / Linux：使用当前自绘的红黄绿三圆按钮（悬停联动显示符号）+ 同一折叠按钮；
 /// - 中间及右侧大面积区域可拖拽移动窗口、双击缩放，主题切换平滑过渡。
 class DesktopTitleBar extends StatelessWidget {
-  const DesktopTitleBar({super.key});
+  /// 沉浸模式（播放页）：背景与底部分隔线透明，让播放页氛围背景透到窗口顶边。
+  final bool immersive;
+
+  const DesktopTitleBar({super.key, this.immersive = false});
 
   static const double barHeight = 28;
   static const double trafficLightSize = 12;
@@ -159,8 +199,12 @@ class DesktopTitleBar extends StatelessWidget {
     final theme = Theme.of(context);
     final isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final onSurface = theme.colorScheme.onSurface;
-    final bgColor = theme.scaffoldBackgroundColor;
-    final borderColor = onSurface.withValues(alpha: 0.06);
+    final bgColor = immersive
+        ? Colors.transparent
+        : theme.scaffoldBackgroundColor;
+    final borderColor = immersive
+        ? Colors.transparent
+        : onSurface.withValues(alpha: 0.06);
 
     return AnimatedContainer(
       key: const ValueKey('desktopCustomTitleBar'),

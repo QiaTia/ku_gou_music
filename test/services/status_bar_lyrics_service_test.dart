@@ -256,5 +256,50 @@ void main() {
       await _pumpMicrotasks(tester);
       expect(service.computeDisplayText(), '无词歌 - 歌手');
     });
+
+    testWidgets('原生 menuAction 回调只下发一次禁用指令', (tester) async {
+      final service = StatusBarLyricsService(supported: true);
+      Get.put(service);
+      settings.values['statusBarLyrics'] = 'on';
+      await _pumpMicrotasks(tester);
+
+      nativeCalls.clear();
+      final codec = const StandardMethodCodec();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            'ku_gou_music/status_bar_lyrics',
+            codec.encodeMethodCall(
+              const MethodCall('menuAction', {'action': 'disable'}),
+            ),
+            (_) {},
+          );
+      await _pumpMicrotasks(tester);
+
+      expect(settings.values['statusBarLyrics'], 'off');
+      expect(service.isEnabled, isFalse);
+      final disableCalls = nativeCalls.where((c) => c.method == 'setEnabled');
+      expect(disableCalls.length, 1);
+      expect((disableCalls.single.arguments as Map)['enabled'], isFalse);
+    });
+
+    testWidgets('切换语言时即使歌词文本未变也强制下发新 labels', (tester) async {
+      addTearDown(() => settings.values['language'] = '');
+      final service = StatusBarLyricsService(supported: true);
+      Get.put(service);
+      settings.values['statusBarLyrics'] = 'on';
+      await _pumpMicrotasks(tester);
+
+      nativeCalls.clear();
+      // 直接写 RxMap 触发 ever，避免 setValue 内的 Get.updateLocale 在测试调度阶段重排整树
+      settings.values['language'] = 'en';
+      await _pumpMicrotasks(tester);
+
+      final updateCalls = nativeCalls.where((c) => c.method == 'updateLyric');
+      expect(updateCalls, isNotEmpty);
+      expect(
+        (updateCalls.last.arguments as Map)['labels'],
+        isA<Map>(),
+      );
+    });
   });
 }

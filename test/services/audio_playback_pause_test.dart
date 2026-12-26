@@ -20,6 +20,7 @@ class _DarwinLikeAudioPlayerPlatform extends AudioPlayerPlatform {
 
   int playCalls = 0;
   int pauseCalls = 0;
+  final List<int?> loadInitialIndices = [];
   Completer<PlayResponse>? _playCompleter;
 
   _DarwinLikeAudioPlayerPlatform(super.id);
@@ -47,6 +48,7 @@ class _DarwinLikeAudioPlayerPlatform extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
+    loadInitialIndices.add(request.initialIndex);
     _emitReady(index: request.initialIndex ?? 0);
     return LoadResponse(duration: const Duration(minutes: 3));
   }
@@ -293,6 +295,41 @@ void main() {
       platform.playCalls,
       playCallsBeforeRelease,
       reason: '已被暂停指令取消的切歌加载完成后不得自动调用 player.play()',
+    );
+
+    await service.player.dispose();
+  });
+
+  test('并发 setPlaylist 只有最新请求绑定播放器，旧请求不会用新歌单配旧索引', () async {
+    final (service, _) = await createServices();
+    final gate = Completer<Uri?>();
+    fakeCache.gates['slow_first'] = gate;
+
+    final first = service.setPlaylist([_song('slow_first')], index: 0);
+    while (!fakeCache.entered.contains('slow_first')) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    final second = service.setPlaylist(
+      [_song('fast_a'), _song('fast_b')],
+      index: 1,
+    );
+    await second.timeout(const Duration(seconds: 2));
+    gate.complete(Uri.file('/tmp/slow_first.mp3'));
+    await first.timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(service.songList.length, 2);
+    expect(service.currentSong.value?.hash, 'fast_b');
+    expect(service.currentIndex.value, 1);
+    expect(service.player.sequence.length, 2);
+    final platform = fakePlatform.players.lastWhere(
+      (p) => p.loadInitialIndices.isNotEmpty,
+    );
+    expect(
+      platform.loadInitialIndices,
+      [1],
+      reason: '被取代的旧 setPlaylist 不得再向播放器绑定旧索引',
     );
 
     await service.player.dispose();

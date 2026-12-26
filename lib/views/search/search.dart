@@ -118,6 +118,8 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    // 直接构造 controller（不经 Get.put），需显式触发 onInit 加载持久化搜索历史
+    controller.onInit();
     // 仅在进入页面时触发一次搜索，避免 build 阶段重复发起请求
     final keyword = widget.initialKeyword?.trim() ?? '';
     if (keyword.isNotEmpty) {

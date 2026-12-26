@@ -8,6 +8,7 @@ import 'package:ku_gou_music/config/config.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/views/home/mobile/layout.dart';
 import 'package:ku_gou_music/views/home/pc/router/config.dart' as router_config;
+import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'package:layout/layout.dart';
 import 'bindings/music_binding.dart';
@@ -29,6 +30,8 @@ class DesktopScrollBehavior extends MaterialScrollBehavior {
 }
 
 void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
   // video_player 官方插件不支持 Windows 桌面，仅 Windows 接入 media_kit 后端
   // Android / iOS / macOS 使用 video_player 官方实现（无需 libmpv.so，
   // 否则会在 runApp 前因缺少 media_kit 原生库导致启动中断、卡在首屏）
@@ -48,6 +51,7 @@ void main() async {
 
   await GetStorage.init();
   await GetStorage.init(SettingsController.boxName);
+  await GetStorage.init('lyric_cache');
 
   // 注册翻译（托盘菜单在 runApp 前构建也需要 .tr）
   // JSON 词典覆盖基础词典；zh_CN 无词典，key 即中文原文
@@ -145,7 +149,11 @@ class MyApp extends StatelessWidget {
                     : const HomePage();
               },
             ),
-            navigatorObservers: [routeObserver, DesktopWindowRouteObserver()],
+            navigatorObservers: [
+              routeObserver,
+              DesktopWindowRouteObserver(),
+              ShellOverlayRouteObserver(),
+            ],
             routes: router_config.appRoutes,
           );
         },

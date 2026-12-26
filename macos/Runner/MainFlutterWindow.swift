@@ -111,6 +111,7 @@ final class StatusBarLyricsController: NSObject, NSMenuDelegate {
         NSStatusBar.system.removeStatusItem(item)
       }
       statusItem = nil
+      // 仅移除菜单栏歌词项：主窗口隐藏时仍由系统托盘保活并继续后台播放
     }
   }
 
