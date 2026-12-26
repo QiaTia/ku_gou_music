@@ -7,6 +7,7 @@ import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
+import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
@@ -83,11 +84,17 @@ int _playlistPlayGeneration = 0;
 bool _openingPlayerRoute = false;
 
 /// 立即同步跳转播放页；同帧连点或已在播放页时不重复入栈
-void _openPlayerImmediately() {
+void _openPlayerImmediately({String? artworkHeroTag}) {
   if (Get.currentRoute == '/player' || _openingPlayerRoute) return;
   _openingPlayerRoute = true;
   try {
-    Get.toNamed('/player', preventDuplicates: true);
+    Get.toNamed(
+      '/player',
+      arguments: artworkHeroTag == null
+          ? null
+          : <String, dynamic>{'artworkHeroTag': artworkHeroTag},
+      preventDuplicates: true,
+    );
   } finally {
     // Get.toNamed 内部同步执行 Navigator.push；下一微任务释放同帧连点锁即可
     Future.microtask(() => _openingPlayerRoute = false);
@@ -104,11 +111,12 @@ void startPlaylistPlaybackAndOpenPlayer({
   required MusicController musicController,
   required List<SongItemStruct> songs,
   required int startIndex,
+  String? artworkHeroTag,
 }) {
   if (songs.isEmpty || startIndex < 0 || startIndex >= songs.length) return;
   final requestId = ++_playlistPlayGeneration;
 
-  _openPlayerImmediately();
+  _openPlayerImmediately(artworkHeroTag: artworkHeroTag);
 
   unawaited(() async {
     try {
@@ -116,9 +124,7 @@ void startPlaylistPlaybackAndOpenPlayer({
       if (requestId != _playlistPlayGeneration) return;
       final ok = await musicController.playSong(startIndex);
       if (requestId != _playlistPlayGeneration) return;
-      if (ok) {
-        await musicController.audioService.play();
-      } else {
+      if (!ok) {
         final songName = songs[startIndex].name;
         Get.snackbar(
           '无法播放'.tr,
@@ -954,12 +960,13 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
     super.dispose();
   }
 
-  void _playAt(List<SongItemStruct> list, int index) {
+  void _playAt(List<SongItemStruct> list, int index, {String? artworkHeroTag}) {
     if (index < 0 || index >= list.length) return;
     startPlaylistPlaybackAndOpenPlayer(
       musicController: musicController,
       songs: list,
       startIndex: index,
+      artworkHeroTag: artworkHeroTag,
     );
   }
 
@@ -969,6 +976,7 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
     int index,
     List<SongItemStruct> list, {
     Offset? globalPosition,
+    String? artworkHeroTag,
   }) {
     final items = <_SongMenuAction>[
       _SongMenuAction('play', Icons.play_arrow_rounded, '立即播放'.tr),
@@ -985,7 +993,7 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
     void runAction(String key) {
       switch (key) {
         case 'play':
-          _playAt(list, index);
+          _playAt(list, index, artworkHeroTag: artworkHeroTag);
           break;
         case 'next':
           musicController.insertNextPlay(song).then((_) {
@@ -1396,15 +1404,24 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
             return SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
                 final item = list[index];
+                final heroTag =
+                    'playlist_song_${identityHashCode(this)}_${item.hash}_$index';
                 final row = _PlaylistSongRow(
+                  key: ValueKey('playlist_row_${item.hash}_$index'),
                   index: index,
                   song: item,
                   isWide: widget.isWide,
                   showDurationOnMobile: MediaQuery.sizeOf(context).width >= 380,
                   isPlaying: item.hash == playingHash,
-                  onTap: () => _playAt(list, index),
-                  onLongPress: () =>
-                      _showSongOptions(context, item, index, list),
+                  heroTag: heroTag,
+                  onTap: () => _playAt(list, index, artworkHeroTag: heroTag),
+                  onLongPress: () => _showSongOptions(
+                    context,
+                    item,
+                    index,
+                    list,
+                    artworkHeroTag: heroTag,
+                  ),
                   onMoreTap: (buttonContext) {
                     Offset? pos;
                     final box = buttonContext.findRenderObject() as RenderBox?;
@@ -1417,6 +1434,7 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
                       index,
                       list,
                       globalPosition: pos,
+                      artworkHeroTag: heroTag,
                     );
                   },
                   onSecondaryTapUp: (details) => _showSongOptions(
@@ -1425,6 +1443,7 @@ class _PlaylistSongListState extends State<PlaylistSongList> {
                     index,
                     list,
                     globalPosition: details.globalPosition,
+                    artworkHeroTag: heroTag,
                   ),
                 );
                 return row;
@@ -1512,6 +1531,7 @@ class _PlaylistHeaderDelegate extends SliverPersistentHeaderDelegate {
               ),
             ),
             const SizedBox(width: 4),
+            const SizedBox(width: 52),
             Expanded(flex: 3, child: _headerCell(context, '歌名'.tr, 'name')),
             const SizedBox(width: 8),
             Expanded(flex: 2, child: _headerCell(context, '歌手'.tr, 'author')),
@@ -1658,17 +1678,20 @@ class _PlaylistSongRow extends StatelessWidget {
   final bool isWide;
   final bool showDurationOnMobile;
   final bool isPlaying;
+  final String heroTag;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final ValueChanged<BuildContext> onMoreTap;
   final GestureTapUpCallback onSecondaryTapUp;
 
   const _PlaylistSongRow({
+    super.key,
     required this.index,
     required this.song,
     required this.isWide,
     required this.showDurationOnMobile,
     required this.isPlaying,
+    required this.heroTag,
     required this.onTap,
     required this.onLongPress,
     required this.onMoreTap,
@@ -1761,11 +1784,42 @@ class _PlaylistSongRow extends StatelessWidget {
     );
   }
 
+  Widget _buildHeroCover(double size, {bool showPlayingOverlay = false}) {
+    final artwork = PlayerArtworkHero(
+      tag: heroTag,
+      radius: 8,
+      imageUrl: song.cover,
+    );
+    return SizedBox.square(
+      dimension: size,
+      child: showPlayingOverlay && isPlaying
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                artwork,
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.38),
+                    child: Icon(
+                      Icons.equalizer_rounded,
+                      color: Colors.white,
+                      size: size * 0.45,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : artwork,
+    );
+  }
+
   Widget _buildWideRow(Color primary, Color? subColor) {
     return Row(
       children: [
         _buildIndex(primary, subColor),
         const SizedBox(width: 4),
+        _buildHeroCover(44),
+        const SizedBox(width: 8),
         Expanded(
           flex: 3,
           child: Row(
@@ -1823,9 +1877,7 @@ class _PlaylistSongRow extends StatelessWidget {
   Widget _buildMobileRow(Color primary, Color? subColor) {
     return Row(
       children: [
-        _buildIndex(primary, subColor),
-        const SizedBox(width: 6),
-        _SongCover(url: song.cover, size: 44),
+        _buildHeroCover(46, showPlayingOverlay: true),
         const SizedBox(width: 10),
         Expanded(
           child: Column(

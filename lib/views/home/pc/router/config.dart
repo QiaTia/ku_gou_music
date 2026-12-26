@@ -40,7 +40,9 @@ Map<String, Widget Function(BuildContext)> appRoutes = {
     initialKeyword: _argsOf(context)?['initialKeyword']?.toString(),
   ),
   '/settings': (_) => const SettingsPage(),
-  '/player': (_) => MusicPlayerScreen(),
+  '/player': (context) => MusicPlayerScreen(
+    artworkHeroTag: _argsOf(context)?['artworkHeroTag']?.toString(),
+  ),
   '/playlist': (_) => const CurrentPlaylistScreen(),
   '/login': (_) => const LoginPage(),
   '/playlist/detail': (context) {

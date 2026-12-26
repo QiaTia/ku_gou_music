@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/store/user.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
+import 'package:window_manager/window_manager.dart';
 
 class Sidebar extends StatelessWidget {
   final bool collapsed;
-  final VoidCallback? onToggleCollapse;
 
-  const Sidebar({super.key, this.collapsed = false, this.onToggleCollapse});
+  const Sidebar({super.key, this.collapsed = false});
 
   static const double width = 200;
   static const double collapsedWidth = 68;
@@ -68,7 +68,9 @@ class Sidebar extends StatelessWidget {
     ];
 
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 240),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
       width: collapsed ? collapsedWidth : width,
       clipBehavior: Clip.antiAlias,
@@ -87,54 +89,37 @@ class Sidebar extends StatelessWidget {
           final compact = constraints.maxWidth < 150;
           return Column(
             children: [
+              // 品牌头部（折叠按钮已移至顶部窗口栏与红黄绿按钮同行），支持拖拽移动窗口
               if (compact)
-                Padding(
-                  padding: const EdgeInsets.only(top: 20, bottom: 12),
-                  child: Column(
-                    children: [
-                      const _BrandBadge(),
-                      if (onToggleCollapse != null) ...[
-                        const SizedBox(height: 8),
-                        IconButton(
-                          key: const ValueKey('sidebarCollapseToggle'),
-                          tooltip: '展开侧栏'.tr,
-                          onPressed: onToggleCollapse,
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.menu_rounded, size: 20),
-                        ),
-                      ],
-                    ],
+                const DragToMoveArea(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 16, bottom: 14),
+                    child: Center(child: _BrandBadge()),
                   ),
                 )
               else
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 20, 8, 16),
-                  child: Row(
-                    children: [
-                      const _BrandBadge(),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Music',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 18,
-                            letterSpacing: 0.3,
-                            color: theme.colorScheme.onSurface,
+                DragToMoveArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 12, 14),
+                    child: Row(
+                      children: [
+                        const _BrandBadge(),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Music',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 18,
+                              letterSpacing: 0.3,
+                              color: theme.colorScheme.onSurface,
+                            ),
                           ),
                         ),
-                      ),
-                      if (onToggleCollapse != null)
-                        IconButton(
-                          key: const ValueKey('sidebarCollapseToggle'),
-                          tooltip: '收起侧栏'.tr,
-                          onPressed: onToggleCollapse,
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.menu_open_rounded, size: 20),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               Expanded(
@@ -181,13 +166,13 @@ class Sidebar extends StatelessWidget {
                   );
                 }),
               ),
-              // 底部快捷设置入口（预留底部播放栏高度，避免被遮挡）
+              // 底部快捷设置入口（播放栏悬浮在右侧内容区，侧栏底部仅保留安全距离）
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   compact ? 10 : 12,
                   0,
                   compact ? 10 : 12,
-                  92,
+                  24 + MediaQuery.paddingOf(context).bottom,
                 ),
                 child: Obx(
                   () => _SidebarNavTile(

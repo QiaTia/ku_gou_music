@@ -194,9 +194,7 @@ class HomeTopController extends GetxController {
       final ok = await music.playSong(0);
       if (!ok) {
         Get.snackbar('无法播放'.tr, '播放失败'.tr);
-        return;
       }
-      music.audioService.play();
     } catch (e) {
       Get.snackbar('播放失败'.tr, '无法播放该歌曲，请稍后重试'.tr);
     } finally {

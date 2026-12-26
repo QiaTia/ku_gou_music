@@ -1,13 +1,15 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_lyric/flutter_lyric.dart';
 import 'package:get/get.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:ku_gou_music/api/song/song.dart';
 import 'package:ku_gou_music/services/lyric_cache_service.dart';
+import 'package:ku_gou_music/services/window_service.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
     show SongItemStruct;
@@ -24,7 +26,9 @@ import '../../controllers/music_controller.dart';
 /// - 中屏（600 ~ 959）：平板竖屏 / 中等桌面窗口，紧凑双栏
 /// - 宽屏（>= 960）：桌面 / 宽屏平板，左侧封面控制台，右侧歌词与播放队列面板切换
 class MusicPlayerScreen extends StatefulWidget {
-  const MusicPlayerScreen({super.key});
+  final String? artworkHeroTag;
+
+  const MusicPlayerScreen({super.key, this.artworkHeroTag});
 
   @override
   State<MusicPlayerScreen> createState() => _MusicPlayerScreenState();
@@ -41,29 +45,56 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
 
   @override
   void dispose() {
+    if (WindowService.fullScreenNotifier.value) {
+      unawaited(WindowService.instance.setFullScreen(false));
+    }
     _pageController.dispose();
     super.dispose();
   }
 
   Color _accent(BuildContext context) => Theme.of(context).colorScheme.primary;
 
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        WindowService.fullScreenNotifier.value) {
+      unawaited(WindowService.instance.setFullScreen(false));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _setFullScreen(bool fullScreen) async {
+    final ok = await WindowService.instance.setFullScreen(fullScreen);
+    if (!mounted || ok) return;
+    Get.snackbar('提示'.tr, '全屏切换失败'.tr, snackPosition: SnackPosition.BOTTOM);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0B0D14),
-      body: Stack(
-        children: [
-          _AmbientBackground(controller: controller, accent: _accent(context)),
-          SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final w = constraints.maxWidth;
-                if (w < 600) return _buildPhoneLayout(context);
-                return _buildSplitLayout(context, isWide: w >= 960);
-              },
+    return Focus(
+      key: const ValueKey('playerScreenKeyboardFocus'),
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0B0D14),
+        body: Stack(
+          children: [
+            _AmbientBackground(
+              controller: controller,
+              accent: _accent(context),
             ),
-          ),
-        ],
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  if (w < 600) return _buildPhoneLayout(context);
+                  return _buildSplitLayout(context, isWide: w >= 960);
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -139,49 +170,84 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
   Widget _buildMoreMenu() {
     return Obx(() {
       final hasSong = controller.currentSong != null;
-      return Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.08),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-        ),
-        child: PopupMenuButton<String>(
-          icon: const Icon(
-            Icons.more_horiz_rounded,
-            color: Colors.white,
-            size: 20,
-          ),
-          color: const Color(0xFF222634),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          tooltip: '更多'.tr,
-          onSelected: (value) {
-            final song = controller.currentSong;
-            if (value == 'like' && song != null) {
-              _likeSong(song);
-            }
-          },
-          itemBuilder: (context) => [
-            PopupMenuItem(
-              value: 'like',
-              enabled: hasSong,
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.favorite_border,
-                    color: Colors.white70,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Text('喜欢'.tr, style: const TextStyle(color: Colors.white)),
-                ],
-              ),
+      return ValueListenableBuilder<bool>(
+        valueListenable: WindowService.fullScreenNotifier,
+        builder: (context, isFullScreen, _) {
+          return Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.08),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
             ),
-          ],
-        ),
+            child: PopupMenuButton<String>(
+              icon: const Icon(
+                Icons.more_horiz_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+              color: const Color(0xFF222634),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              tooltip: '更多'.tr,
+              onSelected: (value) {
+                final song = controller.currentSong;
+                if (value == 'like' && song != null) {
+                  _likeSong(song);
+                } else if (value == 'fullscreen') {
+                  unawaited(
+                    _setFullScreen(!WindowService.fullScreenNotifier.value),
+                  );
+                }
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'like',
+                  enabled: hasSong,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.favorite_border,
+                        color: Colors.white70,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '喜欢'.tr,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+                if (WindowService.isDesktop) ...[
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    key: const ValueKey('playerFullscreenMenuItem'),
+                    value: 'fullscreen',
+                    child: Row(
+                      children: [
+                        Icon(
+                          isFullScreen
+                              ? Icons.fullscreen_exit_rounded
+                              : Icons.fullscreen_rounded,
+                          color: Colors.white70,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          isFullScreen ? '退出全屏'.tr : '全屏播放'.tr,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
       );
     });
   }
@@ -211,6 +277,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                         child: _AlbumArtwork(
                           controller: controller,
                           borderRadius: 26,
+                          heroTag: widget.artworkHeroTag,
                         ),
                       ),
                     ),
@@ -291,6 +358,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                         controller: controller,
                         borderRadius: 22,
                         maxSide: coverSideMax,
+                        heroTag: widget.artworkHeroTag,
                       ),
                     ),
                   )
@@ -300,6 +368,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                         controller: controller,
                         borderRadius: isWide ? 26 : 22,
                         maxSide: coverSideMax,
+                        heroTag: widget.artworkHeroTag,
                       ),
                     ),
                   ),
@@ -588,11 +657,13 @@ class _AlbumArtwork extends StatelessWidget {
   final MusicController controller;
   final double borderRadius;
   final double maxSide;
+  final String? heroTag;
 
   const _AlbumArtwork({
     required this.controller,
     required this.borderRadius,
     this.maxSide = 420,
+    this.heroTag,
   });
 
   @override
@@ -627,6 +698,7 @@ class _AlbumArtwork extends StatelessWidget {
                   ],
                 ),
                 child: PlayerArtworkHero(
+                  tag: heroTag ?? kPlayerArtworkHeroTag,
                   radius: borderRadius,
                   imageUrl: song?.cover ?? '',
                 ),
@@ -1081,35 +1153,10 @@ class _SongLyricState extends State<_SongLyric> {
 
     final hash = song.hash;
 
-    // 1. 本地缓存优先
-    final cachedLyric = lyricCache.getLyric(hash);
-    if (cachedLyric != null && cachedLyric.isNotEmpty) {
-      if (token != _loadToken) return;
-      lrcController.loadLyric(cachedLyric);
-      return;
-    }
-
-    // 2. 缓存未命中走网络
-    try {
-      final res = await searchLyrics(hash: hash);
-      final candidates = (res.body?['candidates'] as List?) ?? [];
-      if (candidates.isEmpty) {
-        throw Exception('empty lyric candidates');
-      }
-      final lrcPre = candidates[0];
-      final lrcContent = await getMusicLyrics(
-        accesskey: lrcPre['accesskey'],
-        id: lrcPre['id'],
-        fmt: 'lrc',
-      );
-      if (token != _loadToken) return; // 已切歌，丢弃过期结果
-      final lyricText = lrcContent['content'] ?? '[00:00.000] 暂无歌词';
-      lrcController.loadLyric(lyricText);
-      await lyricCache.saveLyric(hash, lyricText);
-    } catch (_) {
-      if (token != _loadToken) return;
-      lrcController.loadLyric('[00:00.000] 暂无歌词'.tr);
-    }
+    // 缓存优先并与状态栏歌词共享同一个进行中的下载请求
+    final lyricText = await lyricCache.loadOrFetch(hash);
+    if (token != _loadToken) return; // 已切歌，丢弃过期结果
+    lrcController.loadLyric(lyricText ?? '[00:00.000] 暂无歌词'.tr);
   }
 
   LyricStyle _buildStyle() {

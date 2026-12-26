@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lyric/flutter_lyric.dart' show LyricView;
@@ -10,22 +11,24 @@ import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
+import 'package:ku_gou_music/services/window_service.dart';
 import 'package:ku_gou_music/views/music/player_screen.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
+import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 SongItemStruct _song(String hash, String name) => SongItemStruct(
-      hash: hash,
-      audio_id: 1,
-      timelen: 266000,
-      mvhash: '',
-      origin_name: '巫娜 - $name',
-      privilege: 0,
-      author: '巫娜',
-      is_hq: true,
-      name: name,
-      is_sq: true,
-      cover: '',
-    );
+  hash: hash,
+  audio_id: 1,
+  timelen: 266000,
+  mvhash: '',
+  origin_name: '巫娜 - $name',
+  privilege: 0,
+  author: '巫娜',
+  is_hq: true,
+  name: name,
+  is_sq: true,
+  cover: '',
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,9 +37,14 @@ void main() {
     final tempDir = await Directory.systemTemp.createTemp('kgm_player_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async => tempDir.path,
-    );
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall methodCall) async => tempDir.path,
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('window_manager'),
+          (MethodCall methodCall) async => null,
+        );
     await GetStorage.init();
     await GetStorage.init(SettingsController.boxName);
     await GetStorage.init('lyric_cache');
@@ -70,6 +78,7 @@ void main() {
   });
 
   tearDown(() {
+    WindowService.fullScreenNotifier.value = false;
     Get.find<AudioService>().songList.clear();
     Get.find<AudioService>().currentSong.value = null;
   });
@@ -80,9 +89,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(
-      const GetMaterialApp(home: MusicPlayerScreen()),
-    );
+    await tester.pumpWidget(const GetMaterialApp(home: MusicPlayerScreen()));
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
   }
@@ -154,6 +161,76 @@ void main() {
     testWidgets('手机小屏矮窗 320x568 不溢出', (tester) async {
       await pumpPlayerAt(tester, const Size(320, 568));
       expect(find.text('淡香拂云'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('桌面播放页更多菜单支持进入全屏、退出全屏与 Esc 退出', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const GetMaterialApp(
+          locale: Locale('zh', 'CN'),
+          home: MusicPlayerScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('全屏播放'), findsOneWidget);
+      await tester.tap(find.text('全屏播放'));
+      await pumpFrames(tester, 6);
+      expect(WindowService.fullScreenNotifier.value, isTrue);
+
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('退出全屏'), findsOneWidget);
+      await tester.tap(find.text('退出全屏'));
+      await pumpFrames(tester, 6);
+      expect(WindowService.fullScreenNotifier.value, isFalse);
+
+      // 再次进入全屏后按 Esc 退出
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全屏播放'));
+      await pumpFrames(tester, 6);
+      expect(WindowService.fullScreenNotifier.value, isTrue);
+
+      Focus.of(tester.element(find.byType(Scaffold).first)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await pumpFrames(tester, 6);
+      expect(WindowService.fullScreenNotifier.value, isFalse);
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('播放页支持使用歌单传入的自定义封面 Hero tag', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const GetMaterialApp(
+          home: MusicPlayerScreen(artworkHeroTag: 'playlist_song_custom'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is PlayerArtworkHero &&
+              widget.tag == 'playlist_song_custom',
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
 

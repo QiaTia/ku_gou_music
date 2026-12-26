@@ -9,6 +9,17 @@ import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
+/// 平台不可用的设置项统一给出原因提示并阻止修改。
+bool _ensureItemAvailable(SettingsController settings, SettingItem item) {
+  if (settings.isItemVisible(item)) return true;
+  Get.snackbar(
+    '提示'.tr,
+    settings.unavailableTextOf(item),
+    snackPosition: SnackPosition.BOTTOM,
+  );
+  return false;
+}
+
 /// 设置页面（对齐 MoeKoe Settings.vue 的布局与内容）
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -574,6 +585,7 @@ class _SettingCardState extends State<_SettingCard> {
 
   void _handleTap() {
     final item = widget.item;
+    if (!_ensureItemAvailable(widget.settings, item)) return;
     if (item.type == SettingItemType.action) {
       widget.onAction();
       return;
@@ -703,7 +715,11 @@ class _SettingCardState extends State<_SettingCard> {
                   if (_isToggle)
                     _SettingSwitch(
                       value: enabled,
-                      onChanged: () => widget.settings.toggle(item),
+                      onChanged: () {
+                        if (_ensureItemAvailable(widget.settings, item)) {
+                          widget.settings.toggle(item);
+                        }
+                      },
                     )
                   else
                     ConstrainedBox(
@@ -883,6 +899,7 @@ class _SelectionDialogState extends State<_SelectionDialog> {
   }
 
   void _selectOption(SettingOption option) {
+    if (!_ensureItemAvailable(settings, item)) return;
     // 日志项：直接执行动作，不保存
     if (item.key == 'log') {
       Navigator.of(context).pop();

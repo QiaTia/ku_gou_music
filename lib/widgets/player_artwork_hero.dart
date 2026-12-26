@@ -14,11 +14,13 @@ const String kPlayerArtworkHeroTag = 'playerArtwork';
 class PlayerArtworkHero extends StatelessWidget {
   final double radius;
   final String imageUrl;
+  final String tag;
 
   const PlayerArtworkHero({
     super.key,
     required this.radius,
     required this.imageUrl,
+    this.tag = kPlayerArtworkHeroTag,
   });
 
   static Widget _artworkContent(String imageUrl) {
@@ -72,7 +74,7 @@ class PlayerArtworkHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Hero(
-      tag: kPlayerArtworkHeroTag,
+      tag: tag,
       flightShuttleBuilder: _shuttleBuilder,
       child: _ArtworkMarker(radius: radius, imageUrl: imageUrl),
     );

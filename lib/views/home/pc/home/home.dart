@@ -104,9 +104,7 @@ class _HomePageState extends State<HomeTopPage> {
     final music = Get.find<MusicController>();
     await music.loadPlaylistMusic(songs.map(controller.songToItem).toList());
     final ok = await music.playSong(0);
-    if (ok) {
-      music.audioService.play();
-    } else {
+    if (!ok) {
       Get.snackbar('播放失败'.tr, '无法播放该歌曲，请稍后重试'.tr);
     }
   }
@@ -127,82 +125,51 @@ class _HomePageState extends State<HomeTopPage> {
     final isCompact = width < 640;
     final bottomInset = isCompact
         ? 108 + MediaQuery.paddingOf(context).bottom
-        : 104.0;
+        : BottomControl.reservedBottomHeight(context) + 16;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         bottom: false,
-        child: Stack(
+        child: Column(
           children: [
-            Column(
-              children: [
-                _buildHeader(context, isCompact),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: controller.refreshAll,
-                    child: SingleChildScrollView(
-                      controller: _scrollController,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.only(bottom: bottomInset),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1320),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: isCompact ? 14 : 24,
+            _buildHeader(context, isCompact),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: controller.refreshAll,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1320),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 14 : 24,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 4),
+                            HomeRecommendCards(
+                              controller: controller,
+                              onOpenRanking: () =>
+                                  _openDiscover(DiscoverTab.ranking),
+                              onOpenFeaturedPlaylist: () => _openPlaylist(
+                                controller.recommendPlayList.isNotEmpty
+                                    ? controller.recommendPlayList.first
+                                    : null,
+                              ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const SizedBox(height: 4),
-                                HomeRecommendCards(
-                                  controller: controller,
-                                  onOpenRanking: () =>
-                                      _openDiscover(DiscoverTab.ranking),
-                                  onOpenFeaturedPlaylist: () => _openPlaylist(
-                                    controller.recommendPlayList.isNotEmpty
-                                        ? controller.recommendPlayList.first
-                                        : null,
-                                  ),
-                                ),
-                                SizedBox(height: isCompact ? 22 : 30),
-                                _buildSongSection(context, isCompact),
-                                SizedBox(height: isCompact ? 22 : 30),
-                                _buildPlaylistSection(context, isCompact),
-                              ],
-                            ),
-                          ),
+                            SizedBox(height: isCompact ? 22 : 30),
+                            _buildSongSection(context, isCompact),
+                            SizedBox(height: isCompact ? 22 : 30),
+                            _buildPlaylistSection(context, isCompact),
+                          ],
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ],
-            ),
-            Positioned(
-              right: 20,
-              bottom: isCompact ? bottomInset - 4 : 92,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
-                opacity: _showBackToTop ? 1 : 0,
-                child: IgnorePointer(
-                  ignoring: !_showBackToTop,
-                  child: FloatingActionButton.small(
-                    heroTag: 'homeBackToTop',
-                    elevation: 2,
-                    backgroundColor: theme.colorScheme.surface,
-                    foregroundColor: theme.colorScheme.primary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.08,
-                        ),
-                      ),
-                    ),
-                    onPressed: _backToTop,
-                    child: const Icon(Icons.vertical_align_top_rounded),
                   ),
                 ),
               ),
@@ -720,7 +687,10 @@ class _HomePageState extends State<HomeTopPage> {
           final screenSize = MediaQuery.sizeOf(dialogContext);
           const menuWidth = 208.0;
           const menuHeight = 5 * 40.0 + 16;
-          final bottomLimit = screenSize.height - BottomControl.barHeight - 12;
+          final bottomLimit =
+              screenSize.height -
+              BottomControl.reservedBottomHeight(dialogContext) -
+              8;
           final topLimit = MediaQuery.paddingOf(dialogContext).top + 8;
           final maxTop = math.max(topLimit, bottomLimit - menuHeight);
 

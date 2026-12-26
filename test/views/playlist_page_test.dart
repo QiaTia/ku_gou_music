@@ -15,6 +15,7 @@ import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
 import 'package:ku_gou_music/views/playlist/playlist.dart';
+import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 const int _kTotalSongs = 135;
 
@@ -382,6 +383,17 @@ void main() {
     final gate = Completer<void>();
     adapter.playUrlGate = gate;
 
+    // 宽屏行首展示封面 Hero，且封面 Hero tag 随播放页参数传递用于飞行过渡
+    final rowInkWell = find
+        .ancestor(of: find.text('歌曲 1'), matching: find.byType(InkWell))
+        .first;
+    final rowHeroFinder = find.descendant(
+      of: rowInkWell,
+      matching: find.byType(PlayerArtworkHero),
+    );
+    expect(rowHeroFinder, findsOneWidget);
+    final sourceHeroTag = tester.widget<PlayerArtworkHero>(rowHeroFinder).tag;
+
     // 点击「歌曲 1」，取址请求仍被 gate 挂起，页面已立即跳转到播放页
     await tester.tap(find.text('歌曲 1'));
     for (var i = 0; i < 8; i++) {
@@ -393,6 +405,14 @@ void main() {
     final audio = Get.find<AudioService>();
     expect(audio.currentSong.value?.hash, 'hash_1');
     expect(audio.currentIndex.value, 1);
+    final playerArgs = ModalRoute.of(
+      tester.element(find.text('player-stub')),
+    )?.settings.arguments;
+    expect(playerArgs, isA<Map<String, dynamic>>());
+    expect(
+      (playerArgs as Map<String, dynamic>)['artworkHeroTag'],
+      sourceHeroTag,
+    );
 
     gate.complete();
     adapter.playUrlGate = null;

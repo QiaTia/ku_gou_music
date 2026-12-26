@@ -51,6 +51,10 @@ class AudioService extends GetxService {
   /// 用于让旧的后台预加载任务自动失效，避免污染新播放列表
   int _playlistGeneration = 0;
 
+  /// 播放意图代次：每次手动播放/暂停或切歌自增，
+  /// 用于取消异步取址/加载期间已被后续暂停指令覆盖的自动开播
+  int _playIntentGeneration = 0;
+
   /// 最近一次获取播放URL失败的原因（用于 UI 提示）
   String? lastUrlError;
 
@@ -145,13 +149,14 @@ class AudioService extends GetxService {
     if (song == null || songList.isEmpty) return;
     final index = currentIndex.value.clamp(0, songList.length - 1);
     final wasPlaying = audioState.value == AudioState.playing;
+    final intent = _playIntentGeneration;
     final pos = position.value;
     await setPlaylist(List<SongItemStruct>.from(songList), index: index);
     if (pos > Duration.zero) {
       await player.seek(pos, index: index);
     }
-    if (wasPlaying) {
-      await player.play();
+    if (wasPlaying && intent == _playIntentGeneration) {
+      _startPlayerPlayback();
     }
   }
 
@@ -189,25 +194,9 @@ class AudioService extends GetxService {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
 
-    // 监听耳机拔出事件，自动暂停
-    session.interruptionEventStream.listen((event) {
-      if (event.begin) {
-        if (event.type == AudioInterruptionType.pause ||
-            event.type == AudioInterruptionType.duck) {
-          player.pause();
-        }
-      } else {
-        // 如果是电话打断结束，可以选择恢复播放
-        if (event.type == AudioInterruptionType.pause) {
-          player.play();
-        }
-      }
-    });
-
-    // 监听耳机拔出 (BecomingNoisy)
-    session.becomingNoisyEventStream.listen((_) {
-      player.pause();
-    });
+    // 音频打断与耳机拔出已由 just_audio（handleInterruptions: true）统一处理：
+    // 它会记录 _playInterrupted 仅在打断前确实播放时才恢复。此处不再重复订阅，
+    // 避免打断结束或手动暂停后无条件 player.play() 导致意外恢复播放。
 
     /// 播放进度监听
     _positionSubscription = player.positionStream.listen((pos) {
@@ -264,13 +253,13 @@ class AudioService extends GetxService {
 
   /// 播放结束，进入下一首
   void nextLoop() async {
+    _playIntentGeneration++;
     if (loopMode.value == LoopMode.one) {
       await player.seek(Duration.zero);
-      await player.play();
     } else {
       await next();
-      await player.play();
     }
+    _startPlayerPlayback();
   }
 
   Future<void> setPlaylist(List<SongItemStruct> songs, {int index = 0}) async {
@@ -304,17 +293,30 @@ class AudioService extends GetxService {
     }
   }
 
+  /// 下发播放指令并立即返回。
+  ///
+  /// 注意：just_audio 的 `player.play()` Future 语义是「播放结束或被暂停时完成」，
+  /// 绝不能直接 await 等待它，否则第一次暂停会触发切歌链路的后续成功回调把歌重新播起来。
   Future<void> play() async {
-    // if (currentSong.value != null) {
-    //   if (currentIndex.value != -1) {
-    //     await playSongAtIndex(currentIndex.value);
-    //   }
-    // }
-    await player.play();
+    _playIntentGeneration++;
+    _startPlayerPlayback();
   }
 
   Future<void> pause() async {
+    // 立即使尚未完成的切歌取址/加载自动开播失效
+    _playIntentGeneration++;
     await player.pause();
+  }
+
+  void _startPlayerPlayback() {
+    unawaited(
+      player.play().catchError((Object e) {
+        // 被新的加载或暂停打断属于正常并发场景，其余异常仅记录不中断 UI
+        if (e is! PlayerInterruptedException) {
+          print('⚠️ 播放启动异常: $e'.tr);
+        }
+      }),
+    );
   }
 
   Future<void> seek(Duration position) async {
@@ -402,6 +404,7 @@ class AudioService extends GetxService {
   /// 返回 false 表示未能获取到歌曲资源（如 VIP 无权限/无版权）或播放出错
   Future<bool> playSongAtIndex(int index) async {
     if (index < 0 || index >= songList.length) return false;
+    final intent = ++_playIntentGeneration;
     final targetSong = songList[index];
     // 先同步当前歌曲与索引，底部栏立即响应点击，网络取址在后台进行
     currentSong.value = targetSong;
@@ -429,7 +432,10 @@ class AudioService extends GetxService {
           await player.seek(Duration.zero, index: targetIndex);
         }
       });
-      await player.play();
+      // 取址/排队期间若用户已点击暂停（或切了别的歌），只完成资源准备，不强行开播
+      if (intent == _playIntentGeneration) {
+        _startPlayerPlayback();
+      }
       return true;
     } catch (e) {
       print('⚠️ 播放第 $index 首失败: $e'.tr);
@@ -440,6 +446,7 @@ class AudioService extends GetxService {
   Future<void> clearPlaylist() async {
     // 递增代数，避免清空后仍在进行的预加载回调把旧歌曲重新插回播放器
     _playlistGeneration++;
+    _playIntentGeneration++;
     playlist.clear();
     _loadedHashes.clear();
     _inflightPrefetches.clear();

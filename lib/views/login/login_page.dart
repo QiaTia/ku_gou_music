@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'password_login.dart';
@@ -24,14 +23,6 @@ class _LoginPageState extends State<LoginPage> {
   void _switchTab(int index) {
     if (_activeIndex == index) return;
     setState(() => _activeIndex = index);
-  }
-
-  bool get _showWindowControls {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) {
-      return false;
-    }
-    if (!Get.isRegistered<SettingsController>()) return true;
-    return Get.find<SettingsController>().values['nativeTitleBar'] != 'on';
   }
 
   @override
@@ -131,33 +122,11 @@ class _LoginPageState extends State<LoginPage> {
                 ? const DragToMoveArea(child: SizedBox.expand())
                 : const SizedBox.shrink(),
           ),
-          if (_showWindowControls) ...[
-            _WindowButton(
-              icon: Icons.remove_rounded,
-              onTap: windowManager.minimize,
-            ),
-            _WindowButton(
-              icon: Icons.crop_square_rounded,
-              onTap: _toggleMaximize,
-            ),
-            _WindowButton(
-              icon: Icons.close_rounded,
-              isClose: true,
-              onTap: windowManager.close,
-            ),
-          ] else
-            const SizedBox(width: 12),
+          // 窗口控制按钮统一由全局自定义窗口栏提供，登录页不再重复渲染
+          const SizedBox(width: 12),
         ],
       ),
     );
-  }
-
-  static Future<void> _toggleMaximize() async {
-    if (await windowManager.isMaximized()) {
-      await windowManager.restore();
-    } else {
-      await windowManager.maximize();
-    }
   }
 
   // ==================== 宽屏双栏卡片 ====================
@@ -608,52 +577,6 @@ class _BackButton extends StatelessWidget {
             Icons.arrow_back_rounded,
             size: 20,
             color: onSurface.withValues(alpha: 0.8),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WindowButton extends StatefulWidget {
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool isClose;
-
-  const _WindowButton({
-    required this.icon,
-    required this.onTap,
-    this.isClose = false,
-  });
-
-  @override
-  State<_WindowButton> createState() => _WindowButtonState();
-}
-
-class _WindowButtonState extends State<_WindowButton> {
-  bool _hovering = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final iconColor =
-        Theme.of(context).textTheme.bodyMedium?.color ?? Colors.black87;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovering = true),
-      onExit: (_) => setState(() => _hovering = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          width: 44,
-          height: 36,
-          color: _hovering
-              ? (widget.isClose
-                    ? const Color(0xFFE81123)
-                    : Colors.black.withValues(alpha: 0.07))
-              : Colors.transparent,
-          child: Icon(
-            widget.icon,
-            size: 17,
-            color: _hovering && widget.isClose ? Colors.white : iconColor,
           ),
         ),
       ),

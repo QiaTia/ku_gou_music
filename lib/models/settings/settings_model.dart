@@ -52,6 +52,9 @@ class SettingItem {
   final String? customText;
   final SettingAvailability availability;
 
+  /// 非支持平台尝试修改时展示的不可用原因（对齐 MoeKoe unavailableText）
+  final String? unavailableText;
+
   const SettingItem({
     required this.key,
     required this.label,
@@ -68,6 +71,7 @@ class SettingItem {
     this.helpLink,
     this.customText,
     this.availability = SettingAvailability.all,
+    this.unavailableText,
   });
 }
 
@@ -239,7 +243,7 @@ List<SettingSection> buildSettingSections() => [
           SettingItem(
             key: 'statusBarLyrics',
             label: '状态栏歌词',
-            icon: Icons.view_headline,
+            icon: Icons.view_headline_rounded,
             type: SettingItemType.toggle,
             defaultValue: 'off',
             selectionTitle: '状态栏歌词',
@@ -248,8 +252,9 @@ List<SettingSection> buildSettingSections() => [
               _off,
             ],
             availability: SettingAvailability.darwin,
-            showRefreshHint: true,
-            refreshHintText: '重启后生效',
+            unavailableText: '状态栏歌词仅支持 macOS',
+            // 开关即时创建/移除系统状态栏歌词，无需重启
+            showRefreshHint: false,
           ),
           SettingItem(
             key: 'miniPlayer',

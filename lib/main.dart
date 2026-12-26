@@ -13,6 +13,7 @@ import 'package:layout/layout.dart';
 import 'bindings/music_binding.dart';
 import 'i18n/app_translations.dart';
 import 'services/window_service.dart';
+import 'widgets/desktop_title_bar.dart';
 import 'views/home/pc/layout/layout.dart';
 import 'store/user.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -58,12 +59,10 @@ void main() async {
     settingsBox.read<String>('language') ?? '',
   );
 
-  // 桌面窗口与托盘（原生标题栏/最小化到托盘/托盘菜单）
+  // 桌面窗口与托盘（隐藏原生标题栏 + 自定义窗口栏 / 最小化到托盘 / 托盘菜单）
   // SettingsController 需先注册（WindowService 内监听设置变化）
   Get.put(SettingsController());
   await WindowService.instance.init(
-    nativeTitleBar:
-        (settingsBox.read<String>('nativeTitleBar') ?? 'off') == 'on',
     minimizeToTray:
         (settingsBox.read<String>('minimizeToTray') ?? 'on') == 'on',
     customTrayMenu:
@@ -131,6 +130,12 @@ class MyApp extends StatelessWidget {
             theme: _buildTheme(settings, Brightness.light),
             darkTheme: _buildTheme(settings, Brightness.dark),
             initialBinding: MusicBinding(),
+            // 桌面平台统一挂载自定义窗口标题栏（拖拽 + 窗口按钮 + 侧栏折叠按钮）
+            builder: (context, child) {
+              final content = child ?? const SizedBox.shrink();
+              if (!WindowService.isDesktop) return content;
+              return DesktopWindowFrame(child: content);
+            },
             // 在 MaterialApp 内读取 MediaQuery，窗口缩放/旋转时可正确重建壳层
             home: Builder(
               builder: (context) {
@@ -140,7 +145,7 @@ class MyApp extends StatelessWidget {
                     : const HomePage();
               },
             ),
-            navigatorObservers: [routeObserver],
+            navigatorObservers: [routeObserver, DesktopWindowRouteObserver()],
             routes: router_config.appRoutes,
           );
         },

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:ku_gou_music/controllers/music_controller.dart';
+import 'package:ku_gou_music/models/settings/settings_model.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
@@ -15,6 +16,7 @@ import 'package:ku_gou_music/views/home/pc/layout/sidebar.dart';
 import 'package:ku_gou_music/views/home/pc/router/config.dart' as router_config;
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:ku_gou_music/views/settings/settings.dart';
+import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:layout/layout.dart';
 
 Future<void> _pumpFrames(WidgetTester tester, [int frames = 12]) async {
@@ -247,7 +249,7 @@ void main() {
     await tester.pumpWidget(
       GetMaterialApp(
         routes: router_config.appRoutes,
-        home: const Layout(child: HomePage()),
+        home: const DesktopWindowFrame(child: Layout(child: HomePage())),
       ),
     );
     await _pumpFrames(tester, 10);
@@ -328,6 +330,56 @@ void main() {
     expect(Navigator.of(context).canPop(), isFalse);
     expect(router.canBack.value, isFalse);
     expect(router.openRouteList, hasLength(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('状态栏歌词模型完善：Mac 即时切换无重启提示，非 Mac 隐藏并拒绝写入', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final settings = Get.find<SettingsController>();
+    settings.values['statusBarLyrics'] = 'off';
+    settings.refreshHints.remove('statusBarLyrics');
+    GetStorage(SettingsController.boxName).write('statusBarLyrics', 'off');
+    final item = settings.getItem('statusBarLyrics')!;
+    expect(item.availability, SettingAvailability.darwin);
+    expect(item.type, SettingItemType.toggle);
+    expect(item.defaultValue, 'off');
+    expect(item.showRefreshHint, isFalse);
+    expect(item.unavailableText, isNotEmpty);
+    expect(item.options.map((e) => e.value), ['on', 'off']);
+
+    await tester.pumpWidget(
+      const GetMaterialApp(locale: Locale('zh', 'CN'), home: SettingsPage()),
+    );
+    await _pumpFrames(tester, 8);
+    await tester.tap(find.text('歌词').first);
+    await _pumpFrames(tester, 8);
+
+    if (Platform.isMacOS) {
+      expect(settings.isItemVisible(item), isTrue);
+      expect(find.text('状态栏歌词'), findsOneWidget);
+      await tester.tap(find.text('状态栏歌词'));
+      await _pumpFrames(tester, 4);
+      expect(settings.values['statusBarLyrics'], 'on');
+      expect(settings.refreshHints.contains('statusBarLyrics'), isFalse);
+      expect(find.text('重启后生效'), findsNothing);
+      expect(settings.toggle(item), isTrue);
+      expect(settings.values['statusBarLyrics'], 'off');
+    } else {
+      expect(settings.isItemVisible(item), isFalse);
+      expect(find.text('状态栏歌词'), findsNothing);
+      expect(settings.toggle(item), isFalse);
+      expect(settings.setValue('statusBarLyrics', 'on'), isFalse);
+      expect(settings.values['statusBarLyrics'], 'off');
+      expect(settings.unavailableTextOf(item), isNotEmpty);
+    }
+
+    GetStorage(SettingsController.boxName).write('statusBarLyrics', 'off');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 
 /// 发现页的响应式与共享视觉规范
 ///
@@ -12,8 +13,8 @@ class DiscoverLayout {
   static const double mobileTabBarHeight = 84;
   static const double mobileBottomInset = 104;
 
-  /// 桌面端底栏播放条高 80，再预留 16px 呼吸空间
-  static const double desktopBottomInset = 96;
+  /// 桌面端悬浮底栏播放条高 80 + 底部安全间距 + 呼吸空间
+  static const double desktopBottomInset = 116;
 
   static const double panelRadius = 16;
   static const double cardRadius = 14;
@@ -21,8 +22,9 @@ class DiscoverLayout {
   static bool isCompact(BuildContext context) =>
       MediaQuery.sizeOf(context).width < compactBreakpoint;
 
-  static double bottomInset(BuildContext context) =>
-      isCompact(context) ? mobileBottomInset : desktopBottomInset;
+  static double bottomInset(BuildContext context) => isCompact(context)
+      ? mobileBottomInset
+      : BottomControl.reservedBottomHeight(context) + 12;
 
   static EdgeInsets contentPadding(BuildContext context) => isCompact(context)
       ? const EdgeInsets.fromLTRB(14, 10, 14, 12)

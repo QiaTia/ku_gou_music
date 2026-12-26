@@ -1,25 +1,39 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:ku_gou_music/controllers/music_controller.dart';
+import 'package:ku_gou_music/views/music/playlist_screen.dart';
 import 'package:ku_gou_music/views/playlist/playlist.dart'
     show collectSongToLike;
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
-/// PC 底部播放控制栏（80px）
+/// PC / Pad 悬浮底部播放控制栏（玻璃面板高 80px）
 ///
 /// 三段式布局：
 /// - 左侧：Hero 封面 + 歌曲信息 + 音质角标 + 喜欢（点击封面打开全屏播放页）
 /// - 中间：随机 / 上一首 / 播放暂停 / 下一首 / 循环 + 可拖动进度条与时间
 /// - 右侧：音量（静音切换与滑块）+ 播放队列 + 展开播放页
 ///
-/// 材质沿用液态玻璃配方：高斯模糊 + 半透明深色渐变 + 顶部细腻高光描边。
+/// 材质采用液态玻璃配方：高斯模糊 + 半透明主题渐变 + 顶部镜面高光描边 + 柔和落地阴影，
+/// 外层留白由自身处理（含底部安全区），由壳层放置在左侧侧栏右侧。
 class BottomControl extends GetView<MusicController> {
   const BottomControl({super.key});
 
   static const double barHeight = 80;
+  static const double barRadius = 26;
+
+  /// 播放栏底部与窗口边缘的安全间距（兼容 iPad Home Indicator 安全区）。
+  static double bottomGap(BuildContext context) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    return math.max(20.0, safeBottom + 12.0);
+  }
+
+  /// 悬浮播放栏（含底部间距）占用的总高度，供列表底部留白与弹出菜单避让使用。
+  static double reservedBottomHeight(BuildContext context) =>
+      barHeight + bottomGap(context);
 
   void onPlayerPage() {
     Get.toNamed('/player');
@@ -36,59 +50,164 @@ class BottomControl extends GetView<MusicController> {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-        child: Container(
-          height: barHeight,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xD9161822), Color(0xEC10121A)],
-            ),
-            border: Border(
-              top: BorderSide(color: Color(0x1FFFFFFF), width: 0.8),
-            ),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = scheme.primary;
+
+    return LayoutBuilder(
+      builder: (context, outerConstraints) {
+        final availableWidth = outerConstraints.maxWidth.isFinite
+            ? outerConstraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final horizontalMargin = availableWidth < 680
+            ? 12.0
+            : (availableWidth < 1100 ? 16.0 : 20.0);
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            horizontalMargin,
+            0,
+            horizontalMargin,
+            bottomGap(context),
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                // 左：封面与歌曲信息
-                Expanded(
-                  flex: 3,
-                  child: _LeftSection(controller: controller, accent: accent),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1560),
+              child: Container(
+                key: const ValueKey('bottomControlGlassBar'),
+                height: barHeight,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(barRadius),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.38 : 0.11,
+                      ),
+                      blurRadius: 34,
+                      spreadRadius: -6,
+                      offset: const Offset(0, 14),
+                    ),
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.24 : 0.06,
+                      ),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
                 ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(barRadius),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: isDark
+                              ? const [Color(0xA8262833), Color(0xBD171923)]
+                              : [
+                                  Colors.white.withValues(alpha: 0.66),
+                                  Colors.white.withValues(alpha: 0.54),
+                                ],
+                        ),
+                        borderRadius: BorderRadius.circular(barRadius),
+                        border: Border.all(
+                          color: Colors.white.withValues(
+                            alpha: isDark ? 0.16 : 0.62,
+                          ),
+                          width: 1,
+                        ),
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, innerConstraints) {
+                          final horizontalPadding =
+                              innerConstraints.maxWidth < 760 ? 12.0 : 18.0;
+                          final contentWidth =
+                              innerConstraints.maxWidth - horizontalPadding * 2;
+                          final compact = contentWidth < 640;
+                          final sectionGap = compact
+                              ? 8.0
+                              : (contentWidth < 860 ? 12.0 : 16.0);
 
-                const SizedBox(width: 16),
-
-                // 中：主控按钮与进度条
-                Expanded(
-                  flex: 5,
-                  child: _CenterSection(
-                    controller: controller,
-                    accent: accent,
-                    onCycleLoop: _cycleLoopMode,
+                          return Stack(
+                            children: [
+                              // 顶部镜面高光（液态玻璃边缘反光）
+                              Positioned(
+                                top: 0,
+                                left: 32,
+                                right: 32,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    height: 1,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          Colors.white.withValues(alpha: 0),
+                                          Colors.white.withValues(
+                                            alpha: isDark ? 0.32 : 0.92,
+                                          ),
+                                          Colors.white.withValues(alpha: 0),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: horizontalPadding,
+                                ),
+                                child: Row(
+                                  children: [
+                                    // 左：封面与歌曲信息
+                                    Expanded(
+                                      flex: 3,
+                                      child: _LeftSection(
+                                        controller: controller,
+                                        accent: accent,
+                                        compact: compact,
+                                      ),
+                                    ),
+                                    SizedBox(width: sectionGap),
+                                    // 中：主控按钮与进度条
+                                    Expanded(
+                                      flex: 5,
+                                      child: _CenterSection(
+                                        controller: controller,
+                                        accent: accent,
+                                        compact: compact,
+                                        onCycleLoop: _cycleLoopMode,
+                                      ),
+                                    ),
+                                    SizedBox(width: sectionGap),
+                                    // 右：音量与队列（按播放栏实际宽度决定滑块显隐）
+                                    Expanded(
+                                      flex: 3,
+                                      child: _RightSection(
+                                        controller: controller,
+                                        compact: compact,
+                                        showVolumeSlider: contentWidth >= 860,
+                                        onOpenPlayer: onPlayerPage,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
-
-                const SizedBox(width: 16),
-
-                // 右：音量与队列
-                Expanded(
-                  flex: 3,
-                  child: _RightSection(
-                    controller: controller,
-                    onOpenPlayer: onPlayerPage,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -98,8 +217,13 @@ class BottomControl extends GetView<MusicController> {
 class _LeftSection extends StatefulWidget {
   final MusicController controller;
   final Color accent;
+  final bool compact;
 
-  const _LeftSection({required this.controller, required this.accent});
+  const _LeftSection({
+    required this.controller,
+    required this.accent,
+    required this.compact,
+  });
 
   @override
   State<_LeftSection> createState() => _LeftSectionState();
@@ -117,10 +241,14 @@ class _LeftSectionState extends State<_LeftSection> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Obx(() {
       final song = controller.currentSong;
       final coverUrl = song?.cover ?? '';
       final liked = song != null && _likedHashes.contains(song.hash);
+      final coverSize = widget.compact ? 46.0 : 54.0;
+      final coverRadius = widget.compact ? 11.0 : 13.0;
 
       return Row(
         children: [
@@ -130,23 +258,26 @@ class _LeftSectionState extends State<_LeftSection> {
             child: MouseRegion(
               cursor: SystemMouseCursors.click,
               child: Container(
-                width: 54,
-                height: 54,
+                width: coverSize,
+                height: coverSize,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(coverRadius),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.38),
-                      blurRadius: 14,
-                      offset: const Offset(0, 6),
+                      color: Colors.black.withValues(alpha: 0.24),
+                      blurRadius: 12,
+                      offset: const Offset(0, 5),
                     ),
                   ],
                 ),
-                child: PlayerArtworkHero(radius: 12, imageUrl: coverUrl),
+                child: PlayerArtworkHero(
+                  radius: coverRadius,
+                  imageUrl: coverUrl,
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: widget.compact ? 8 : 12),
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -159,8 +290,8 @@ class _LeftSectionState extends State<_LeftSection> {
                     song?.name ?? '暂无播放'.tr,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: onSurface,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                       height: 1.3,
@@ -179,13 +310,13 @@ class _LeftSectionState extends State<_LeftSection> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.55),
+                            color: onSurface.withValues(alpha: 0.58),
                             fontSize: 11.5,
                             height: 1.2,
                           ),
                         ),
                       ),
-                      if (song != null) ...[
+                      if (song != null && !widget.compact) ...[
                         const SizedBox(width: 6),
                         _QualityTag(isSq: song.is_sq, accent: widget.accent),
                       ],
@@ -201,7 +332,7 @@ class _LeftSectionState extends State<_LeftSection> {
                 ? Icons.favorite_rounded
                 : Icons.favorite_border_rounded,
             iconSize: 19,
-            color: liked ? widget.accent : Colors.white70,
+            color: liked ? widget.accent : onSurface.withValues(alpha: 0.68),
             tooltip: '喜欢'.tr,
             onPressed: song == null ? null : () => _like(song),
           ),
@@ -244,16 +375,19 @@ class _QualityTag extends StatelessWidget {
 class _CenterSection extends StatelessWidget {
   final MusicController controller;
   final Color accent;
+  final bool compact;
   final VoidCallback onCycleLoop;
 
   const _CenterSection({
     required this.controller,
     required this.accent,
+    required this.compact,
     required this.onCycleLoop,
   });
 
   @override
   Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
     return Obx(() {
       final isPlaying = controller.isPlaying;
       final isBuffering = controller.isBuffering;
@@ -264,6 +398,7 @@ class _CenterSection extends StatelessWidget {
         _ => Icons.repeat_rounded,
       };
       final loopActive = loopMode != LoopMode.off;
+      final iconGap = compact ? 8.0 : 12.0;
 
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -273,22 +408,26 @@ class _CenterSection extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _HoverIconButton(
-                  icon: Icons.shuffle_rounded,
-                  iconSize: 19,
-                  color: isShuffled ? accent : Colors.white70,
-                  tooltip: '随机播放'.tr,
-                  onPressed: controller.toggleShuffle,
-                ),
-                const SizedBox(width: 12),
+                if (!compact) ...[
+                  _HoverIconButton(
+                    icon: Icons.shuffle_rounded,
+                    iconSize: 19,
+                    color: isShuffled
+                        ? accent
+                        : onSurface.withValues(alpha: 0.68),
+                    tooltip: '随机播放'.tr,
+                    onPressed: controller.toggleShuffle,
+                  ),
+                  SizedBox(width: iconGap),
+                ],
                 _HoverIconButton(
                   icon: Icons.skip_previous_rounded,
                   iconSize: 26,
-                  color: Colors.white,
+                  color: onSurface,
                   tooltip: '上一曲'.tr,
                   onPressed: controller.previousSong,
                 ),
-                const SizedBox(width: 12),
+                SizedBox(width: iconGap),
                 Tooltip(
                   message: '播放 / 暂停'.tr,
                   child: _PlayPauseButton(
@@ -297,22 +436,26 @@ class _CenterSection extends StatelessWidget {
                     onTap: controller.togglePlayPause,
                   ),
                 ),
-                const SizedBox(width: 12),
+                SizedBox(width: iconGap),
                 _HoverIconButton(
                   icon: Icons.skip_next_rounded,
                   iconSize: 26,
-                  color: Colors.white,
+                  color: onSurface,
                   tooltip: '下一曲'.tr,
                   onPressed: controller.nextSong,
                 ),
-                const SizedBox(width: 12),
-                _HoverIconButton(
-                  icon: loopIcon,
-                  iconSize: 19,
-                  color: loopActive ? accent : Colors.white70,
-                  tooltip: '切换播放模式'.tr,
-                  onPressed: onCycleLoop,
-                ),
+                if (!compact) ...[
+                  SizedBox(width: iconGap),
+                  _HoverIconButton(
+                    icon: loopIcon,
+                    iconSize: 19,
+                    color: loopActive
+                        ? accent
+                        : onSurface.withValues(alpha: 0.68),
+                    tooltip: '切换播放模式'.tr,
+                    onPressed: onCycleLoop,
+                  ),
+                ],
               ],
             ),
           ),
@@ -344,6 +487,10 @@ class _PlayPauseButtonState extends State<_PlayPauseButton> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final buttonColor = theme.colorScheme.onSurface;
+    final iconColor = theme.colorScheme.surface;
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovering = true),
@@ -359,21 +506,23 @@ class _PlayPauseButtonState extends State<_PlayPauseButton> {
             height: 38,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Colors.white,
+              color: buttonColor,
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: _hovering ? 0.32 : 0.2),
+                  color: Colors.black.withValues(
+                    alpha: _hovering ? 0.26 : 0.16,
+                  ),
                   blurRadius: 12,
                   offset: const Offset(0, 4),
                 ),
               ],
             ),
             child: widget.isBuffering
-                ? const Padding(
-                    padding: EdgeInsets.all(11),
+                ? Padding(
+                    padding: const EdgeInsets.all(11),
                     child: CircularProgressIndicator(
                       strokeWidth: 2.2,
-                      color: Color(0xFF161822),
+                      color: iconColor,
                     ),
                   )
                 : Icon(
@@ -381,7 +530,7 @@ class _PlayPauseButtonState extends State<_PlayPauseButton> {
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
                     size: 24,
-                    color: const Color(0xFF161822),
+                    color: iconColor,
                   ),
           ),
         ),
@@ -409,6 +558,10 @@ class _BarProgressRowState extends State<_BarProgressRow> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    final secondary = theme.colorScheme.onSurface.withValues(alpha: 0.56);
+
     return Obx(() {
       final pos = controller.position;
       final dur = controller.duration.inMilliseconds > 0
@@ -431,7 +584,7 @@ class _BarProgressRowState extends State<_BarProgressRow> {
               child: Text(
                 _format(shownPos),
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55),
+                  color: secondary,
                   fontSize: 10.5,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -440,7 +593,7 @@ class _BarProgressRowState extends State<_BarProgressRow> {
             Expanded(
               child: _buildSlider(
                 value: shown,
-                accent: Theme.of(context).colorScheme.primary,
+                accent: accent,
                 onChanged: dur.inMilliseconds > 0
                     ? (v) => setState(() => _dragValue = v)
                     : null,
@@ -457,7 +610,7 @@ class _BarProgressRowState extends State<_BarProgressRow> {
                 _format(dur),
                 textAlign: TextAlign.right,
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55),
+                  color: secondary,
                   fontSize: 10.5,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -480,8 +633,10 @@ class _BarProgressRowState extends State<_BarProgressRow> {
       data: SliderThemeData(
         trackHeight: 2.5,
         activeTrackColor: accent,
-        inactiveTrackColor: Colors.white.withValues(alpha: 0.16),
-        thumbColor: Colors.white,
+        inactiveTrackColor: Theme.of(
+          context,
+        ).colorScheme.onSurface.withValues(alpha: 0.15),
+        thumbColor: accent,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4.5),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
         overlayColor: accent.withValues(alpha: 0.2),
@@ -501,20 +656,28 @@ class _BarProgressRowState extends State<_BarProgressRow> {
 
 class _RightSection extends StatefulWidget {
   final MusicController controller;
+  final bool compact;
+  final bool showVolumeSlider;
   final VoidCallback onOpenPlayer;
 
-  const _RightSection({required this.controller, required this.onOpenPlayer});
+  const _RightSection({
+    required this.controller,
+    required this.compact,
+    required this.showVolumeSlider,
+    required this.onOpenPlayer,
+  });
 
   @override
   State<_RightSection> createState() => _RightSectionState();
 }
 
 class _RightSectionState extends State<_RightSection> {
+  final GlobalKey _queueButtonKey = GlobalKey();
   double _lastNonZeroVolume = 0.7;
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
     final controller = widget.controller;
 
     return Obx(() {
@@ -532,8 +695,8 @@ class _RightSectionState extends State<_RightSection> {
             icon: volumeIcon,
             iconSize: 20,
             color: volume == 0
-                ? Colors.white.withValues(alpha: 0.4)
-                : Colors.white70,
+                ? onSurface.withValues(alpha: 0.38)
+                : onSurface.withValues(alpha: 0.74),
             tooltip: volume == 0 ? '静音'.tr : '声音'.tr,
             onPressed: () {
               if (volume == 0) {
@@ -544,20 +707,21 @@ class _RightSectionState extends State<_RightSection> {
               }
             },
           ),
-          if (width >= 960)
+          if (widget.showVolumeSlider) ...[
+            const SizedBox(width: 2),
             SizedBox(
-              width: 84,
+              width: 76,
               child: SliderTheme(
                 data: SliderThemeData(
                   trackHeight: 2.5,
-                  activeTrackColor: Colors.white.withValues(alpha: 0.85),
-                  inactiveTrackColor: Colors.white.withValues(alpha: 0.16),
-                  thumbColor: Colors.white,
+                  activeTrackColor: onSurface.withValues(alpha: 0.82),
+                  inactiveTrackColor: onSurface.withValues(alpha: 0.16),
+                  thumbColor: onSurface,
                   thumbShape: const RoundSliderThumbShape(
                     enabledThumbRadius: 4,
                   ),
                   overlayShape: const RoundSliderOverlayShape(overlayRadius: 8),
-                  overlayColor: Colors.white.withValues(alpha: 0.12),
+                  overlayColor: onSurface.withValues(alpha: 0.12),
                 ),
                 child: Slider(
                   value: volume,
@@ -568,19 +732,24 @@ class _RightSectionState extends State<_RightSection> {
                 ),
               ),
             ),
-          const SizedBox(width: 6),
+          ],
+          SizedBox(width: widget.compact ? 2 : 6),
           _HoverIconButton(
+            key: _queueButtonKey,
             icon: Icons.queue_music_rounded,
             iconSize: 22,
-            color: Colors.white70,
+            color: onSurface.withValues(alpha: 0.74),
             tooltip: '播放列表'.tr,
-            onPressed: () => Get.toNamed('/playlist'),
+            onPressed: () => showCurrentPlaylistPopup(
+              context,
+              anchorContext: _queueButtonKey.currentContext,
+            ),
           ),
           const SizedBox(width: 2),
           _HoverIconButton(
             icon: Icons.open_in_full_rounded,
             iconSize: 16,
-            color: Colors.white.withValues(alpha: 0.65),
+            color: onSurface.withValues(alpha: 0.6),
             tooltip: null,
             onPressed: widget.onOpenPlayer,
           ),
@@ -600,6 +769,7 @@ class _HoverIconButton extends StatelessWidget {
   final VoidCallback? onPressed;
 
   const _HoverIconButton({
+    super.key,
     required this.icon,
     required this.iconSize,
     required this.color,
@@ -609,6 +779,10 @@ class _HoverIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hoverColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.08);
+
     return IconButton(
       onPressed: onPressed,
       icon: Icon(icon, size: iconSize, color: color),
@@ -618,7 +792,7 @@ class _HoverIconButton extends StatelessWidget {
         maximumSize: const Size(36, 36),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: EdgeInsets.zero,
-        hoverColor: Colors.white.withValues(alpha: 0.08),
+        hoverColor: hoverColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     );

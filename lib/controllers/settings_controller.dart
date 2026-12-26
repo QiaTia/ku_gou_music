@@ -106,16 +106,20 @@ class SettingsController extends GetxController {
     }
   }
 
-  /// 写入某项并持久化
-  void setValue(String key, String value) {
+  /// 写入某项并持久化；当前平台不可用的设置项拒绝写入并返回 false。
+  bool setValue(String key, String value) {
+    final item = getItem(key);
+    if (item != null && !isItemVisible(item)) return false;
     values[key] = value;
     _box.write(key, value);
-    final item = getItem(key);
     if (item != null && item.showRefreshHint) {
       refreshHints.add(key);
+    } else if (item != null) {
+      refreshHints.remove(key);
     }
     // 语言切换实时生效（已迁移 tr() 的文本即时更新）
     if (key == 'language') _applyLanguage(value);
+    return true;
   }
 
   /// 语言设置值 → Locale；'en' 需显式补国家码才能命中 en_US 词典
@@ -140,11 +144,15 @@ class SettingsController extends GetxController {
     Get.forceAppUpdate();
   }
 
-  /// 切换 on/off 项
-  void toggle(SettingItem item) {
+  /// 切换 on/off 项；平台不支持时返回 false。
+  bool toggle(SettingItem item) {
     final next = values[item.key] == 'on' ? 'off' : 'on';
-    setValue(item.key, next);
+    return setValue(item.key, next);
   }
+
+  /// 当前平台不可用时的提示文案（对应模型 unavailableText）。
+  String unavailableTextOf(SettingItem item) =>
+      (item.unavailableText ?? '当前平台不支持此设置项').tr;
 
   /// 保存快捷键映射
   void saveShortcuts(Map<String, String> newShortcuts) {

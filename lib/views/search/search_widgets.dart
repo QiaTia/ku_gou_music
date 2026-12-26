@@ -267,7 +267,10 @@ class _SongListItemState extends State<_SongListItem> {
         transitionDuration: Duration.zero,
         pageBuilder: (dialogContext, _, _) {
           final screenSize = MediaQuery.sizeOf(dialogContext);
-          final bottomLimit = screenSize.height - BottomControl.barHeight - 12;
+          final bottomLimit =
+              screenSize.height -
+              BottomControl.reservedBottomHeight(dialogContext) -
+              8;
           final topLimit = MediaQuery.paddingOf(dialogContext).top + 8;
           final maxTop = math.max(topLimit, bottomLimit - menuHeight);
 

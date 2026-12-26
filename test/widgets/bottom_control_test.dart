@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,24 +12,28 @@ import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
+import 'package:ku_gou_music/views/home/pc/layout/layout.dart';
+import 'package:ku_gou_music/views/home/pc/layout/sidebar.dart';
+import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:ku_gou_music/views/music/player_screen.dart';
 import 'package:ku_gou_music/views/music/playlist_screen.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
+import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 SongItemStruct _song(String hash, String name) => SongItemStruct(
-      hash: hash,
-      audio_id: 1,
-      timelen: 266000,
-      mvhash: '',
-      origin_name: '巫娜 - $name',
-      privilege: 0,
-      author: '巫娜',
-      is_hq: true,
-      name: name,
-      is_sq: true,
-      cover: '',
-    );
+  hash: hash,
+  audio_id: 1,
+  timelen: 266000,
+  mvhash: '',
+  origin_name: '巫娜 - $name',
+  privilege: 0,
+  author: '巫娜',
+  is_hq: true,
+  name: name,
+  is_sq: true,
+  cover: '',
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,14 +42,14 @@ void main() {
     final tempDir = await Directory.systemTemp.createTemp('kgm_bar_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async => tempDir.path,
-    );
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall methodCall) async => tempDir.path,
+        );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('com.ryanheise.just_audio.methods'),
-      (MethodCall methodCall) async => null,
-    );
+          const MethodChannel('com.ryanheise.just_audio.methods'),
+          (MethodCall methodCall) async => null,
+        );
     await GetStorage.init();
     await GetStorage.init(SettingsController.boxName);
     await GetStorage.init('lyric_cache');
@@ -83,7 +88,7 @@ void main() {
     }
   }
 
-  Future<void> pumpBar(WidgetTester tester) async {
+  Future<void> pumpBar(WidgetTester tester, {String? sourceRowHeroTag}) async {
     tester.view.physicalSize = const Size(1264, 712);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -94,13 +99,36 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
-              const Expanded(child: SizedBox.expand()),
+              Expanded(
+                child: sourceRowHeroTag == null
+                    ? const SizedBox.expand()
+                    : Center(
+                        child: SizedBox.square(
+                          dimension: 44,
+                          child: PlayerArtworkHero(
+                            tag: sourceRowHeroTag,
+                            radius: 8,
+                            imageUrl: '',
+                          ),
+                        ),
+                      ),
+              ),
               const BottomControl(),
             ],
           ),
         ),
         getPages: [
-          GetPage(name: '/player', page: () => const MusicPlayerScreen()),
+          GetPage(
+            name: '/player',
+            page: () {
+              final args = Get.arguments;
+              return MusicPlayerScreen(
+                artworkHeroTag: args is Map
+                    ? args['artworkHeroTag']?.toString()
+                    : null,
+              );
+            },
+          ),
           GetPage(
             name: '/playlist',
             page: () => const Scaffold(body: Text('队列页占位')),
@@ -161,6 +189,76 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('歌单行自定义封面 Hero 与底栏 Hero 同屏往返过渡不冲突', (tester) async {
+      const rowHeroTag = 'playlist_song_test_hash_0';
+      await pumpBar(tester, sourceRowHeroTag: rowHeroTag);
+      expect(find.byType(PlayerArtworkHero), findsNWidgets(2));
+
+      Get.toNamed(
+        '/player',
+        arguments: <String, dynamic>{'artworkHeroTag': rowHeroTag},
+      );
+      await pumpFrames(tester, 20);
+
+      expect(find.byType(MusicPlayerScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      Get.back();
+      await pumpFrames(tester, 20);
+      expect(find.byType(MusicPlayerScreen), findsNothing);
+      expect(find.byType(PlayerArtworkHero), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('桌面底部队列按钮弹出悬浮队列并支持队列内搜索与关闭', (tester) async {
+      await pumpBar(tester);
+
+      await tester.tap(find.byTooltip('播放列表'));
+      await pumpFrames(tester, 8);
+
+      const popupKey = ValueKey('currentPlaylistPopup');
+      final popup = find.byKey(popupKey);
+      expect(popup, findsOneWidget);
+      expect(tester.getRect(popup).top, greaterThan(100));
+      expect(find.text('队列页占位'), findsNothing);
+      expect(
+        find.descendant(of: popup, matching: find.text('淡香拂云')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: popup, matching: find.text('云水禅心')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.descendant(of: popup, matching: find.byType(TextField)),
+        '云水',
+      );
+      await pumpFrames(tester, 2);
+      expect(
+        find.descendant(of: popup, matching: find.text('淡香拂云')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: popup, matching: find.text('云水禅心')),
+        findsOneWidget,
+      );
+
+      // 清空为非空较紧凑、空队列进一步收紧，顶部不再贴近窗口上沿
+      final nonEmptyTop = tester.getRect(popup).top;
+      Get.find<AudioService>().songList.clear();
+      await pumpFrames(tester, 8);
+      final emptyRect = tester.getRect(popup);
+      expect(emptyRect.height, closeTo(300, 1));
+      expect(emptyRect.top, greaterThan(nonEmptyTop + 40));
+
+      await tester.tap(find.byTooltip('关闭播放列表'));
+      await pumpFrames(tester, 8);
+      expect(popup, findsNothing);
+      expect(find.text('队列页占位'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('未播放歌曲时底栏信息完整且队列页空态/清空同步正常', (tester) async {
       // 空队列 + 有队列分别验证队列页
       await tester.pumpWidget(
@@ -192,6 +290,130 @@ void main() {
       await pumpBar(tester);
       expect(find.text('暂无播放'), findsOneWidget);
       expect(find.text('选择歌曲开始播放'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    Future<void> pumpShell(
+      WidgetTester tester, {
+      required Size size,
+      double safeBottom = 0,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      if (!Get.isRegistered<LocalRouterController>()) {
+        Get.put(
+          LocalRouterController(
+            initialRoute: '/home',
+            routes: {
+              '/home': (_) => const ColoredBox(color: Colors.transparent),
+            },
+          ),
+        );
+      }
+      addTearDown(() async {
+        if (Get.isRegistered<LocalRouterController>()) {
+          await Get.delete<LocalRouterController>(force: true);
+        }
+      });
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(padding: EdgeInsets.only(bottom: safeBottom)),
+            child: DesktopWindowFrame(child: child!),
+          ),
+          home: const HomePage(),
+        ),
+      );
+      await pumpFrames(tester, 10);
+      expect(tester.takeException(), isNull);
+    }
+
+    testWidgets('悬浮播放栏避开侧栏并随侧栏折叠同步移动，底部留出安全间距', (tester) async {
+      await pumpShell(tester, size: const Size(1440, 900));
+
+      Finder glassBar() => find.byKey(const ValueKey('bottomControlGlassBar'));
+      var barRect = tester.getRect(glassBar());
+      expect(barRect.left, greaterThanOrEqualTo(Sidebar.width));
+      expect(barRect.height, BottomControl.barHeight);
+      expect(900 - barRect.bottom, closeTo(20, 0.5));
+
+      // 侧栏底部设置入口下方同样保留安全留白（24px + 系统安全区）
+      final settingsTile = find
+          .ancestor(of: find.text('设置'), matching: find.byType(InkWell))
+          .first;
+      expect(900 - tester.getRect(settingsTile).bottom, closeTo(24, 0.5));
+
+      await tester.tap(find.byKey(const ValueKey('sidebarCollapseToggle')));
+      await pumpFrames(tester, 8);
+      barRect = tester.getRect(glassBar());
+      expect(barRect.left, greaterThan(Sidebar.collapsedWidth));
+      expect(barRect.left, lessThan(100));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPad 横屏适配底部安全区与展开/收起侧栏宽度', (tester) async {
+      await pumpShell(tester, size: const Size(1024, 768), safeBottom: 20);
+
+      final glassBar = find.byKey(const ValueKey('bottomControlGlassBar'));
+      var barRect = tester.getRect(glassBar);
+      expect(barRect.left, greaterThan(Sidebar.collapsedWidth));
+      expect(768 - barRect.bottom, closeTo(32, 0.5));
+
+      await tester.tap(find.byKey(const ValueKey('sidebarCollapseToggle')));
+      await pumpFrames(tester, 8);
+      barRect = tester.getRect(glassBar);
+      expect(barRect.left, greaterThan(Sidebar.width));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPad 横屏（HomePage）不显示桌面自定义窗口栏', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Get.put(
+        LocalRouterController(
+          initialRoute: '/home',
+          routes: {'/home': (_) => const ColoredBox(color: Colors.transparent)},
+        ),
+      );
+      addTearDown(() async {
+        if (Get.isRegistered<LocalRouterController>()) {
+          await Get.delete<LocalRouterController>(force: true);
+        }
+      });
+
+      await tester.pumpWidget(GetMaterialApp(home: const HomePage()));
+      await pumpFrames(tester, 10);
+
+      expect(find.byKey(const ValueKey('desktopCustomTitleBar')), findsNothing);
+      expect(find.byKey(const ValueKey('sidebarCollapseToggle')), findsNothing);
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('紧凑宽度与深色主题下底栏切换精简控制且不溢出', (tester) async {
+      tester.view.physicalSize = const Size(640, 480);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: ThemeData.dark(),
+          home: const Scaffold(body: BottomControl()),
+        ),
+      );
+      await pumpFrames(tester);
+
+      expect(find.byTooltip('播放 / 暂停'), findsOneWidget);
+      expect(find.byTooltip('随机播放'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
