@@ -6,28 +6,32 @@
 
 ### 触发方式
 
-推送 `v*` 格式的 tag（建议语义化版本，如 `v1.0.0`）：
+推送任意 tag 即触发 Windows / macOS / Android 三大平台的发行版构建，并自动创建 GitHub Release：
 
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-也支持在 GitHub Actions 页面手动触发（`workflow_dispatch`），用于调试 workflow 本身。
+也支持在 GitHub Actions 页面手动触发（`workflow_dispatch`），用于调试 workflow 本身；手动触发只上传 Action artifacts，不会创建 Release。
+
+若只想对 `v*` 格式的 tag 发布，可把 workflow 中的 `tags: ['**']` 改为 `tags: ['v*']`。
 
 ### 构建矩阵
 
 | 平台 | 架构 | Runner | 产物 |
 | --- | --- | --- | --- |
-| Android | arm64-v8a / armeabi-v7a / x86_64 | ubuntu-latest | `kugou-music-android-{abi}.apk`（split-per-ABI）+ `kugou-music-android.aab` |
-| iOS | arm64 | macos-latest | `kugou-music-ios-arm64.zip`（**未签名** .app） |
-| macOS | arm64 / x64 | macos-latest | `kugou-music-macos-{arch}.zip`（ad-hoc 签名） |
-| Windows | x64 / arm64 | windows-latest | `kugou-music-windows-{arch}.zip` |
-| Linux | x64 / arm64 | ubuntu-latest | `kugou-music-linux-{arch}.zip` |
+| Android | arm64-v8a | ubuntu-latest | `kugou-music-android-arm64.apk` + `kugou-music-android.aab`（通用 AAB） |
+| Windows | x64 | windows-latest | `kugou-music-windows-x64.zip` |
+| macOS | arm64 | macos-15-intel（交叉编译） | `kugou-music-macos-arm64.zip`（ad-hoc 签名） |
 
 所有产物汇总后由 `release` job 通过 `softprops/action-gh-release` 发布到对应 tag 的 GitHub Release，并自动生成 Release Notes。
 
-每个 job 的固定流程：checkout → Flutter 3.44.1（stable，缓存）→ `flutter pub get` → `build_runner` 代码生成 → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
+每个 job 的固定流程：checkout → Flutter 3.44.1（stable，缓存）→ `flutter pub get` → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
+
+> `.freezed.dart` / `.g.dart` 生成代码已全部提交到仓库，CI 不执行 `build_runner`（模型改动请在本地重新生成后提交）。
+
+> Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`。因当前 GitHub 托管 macOS arm64 runner 容量紧张、作业常无法分配，macOS 在 `macos-15-intel` 上通过 `FLUTTER_XCODE_ARCHS=arm64` 交叉编译出纯 arm64 应用（xcodebuild 与 Dart AOT 快照均为 arm64，打包前用 `lipo -archs` 校验）。
 
 ### Android 签名（可选）
 
@@ -40,23 +44,24 @@ git push origin v1.0.0
 | `ANDROID_KEY_PASSWORD` | key 密码 |
 | `ANDROID_STORE_PASSWORD` | keystore 密码 |
 
+> 可用 `keytool -list -keystore upload-keystore.jks` 查看 keystore 内实际别名。CI 在构建前会校验别名/密码：若 `ANDROID_KEY_ALIAS` 与证书不匹配，会自动检测并使用实际别名（给出 warning）；PKCS12 格式（.p12 改名为 .jks）会自动采用 store 密码作为 key 密码，避免长时间编译后才报签名错误。
+
 ### 注意事项
 
-- **iOS / macOS 必须在 macOS runner 上构建**（GitHub 免费额度可用，但 macOS 分钟数按 10 倍计费）
-- 本流程不配置 Apple 证书：iOS 产物为**未签名**的 `Runner.app`，macOS 为 **ad-hoc 签名**。如需分发给他人，需自行配置证书 / 描述文件后重签
-- Linux arm64 与 Windows arm64 依赖交叉编译（workflow 已安装对应工具链）
+- **macOS 必须在 macOS runner 上构建**（GitHub 免费额度可用，但 macOS 分钟数按 10 倍计费）
+- 本流程不配置 Apple 证书：macOS 产物为 **ad-hoc 签名**。如需分发给他人，需自行配置证书 / 描述文件后重签
 - tag 发布不启用并发取消（`cancel-in-progress: false`），确保产物完整
 
 ## 本地构建
 
 ```bash
 flutter pub get
-flutter pub run build_runner build --delete-conflicting-outputs
+dart run build_runner build --delete-conflicting-outputs
 
-flutter build apk --release --split-per-abi   # Android 按 ABI 拆分（同 CI）
-flutter build appbundle --release             # Android AAB
-flutter build ios --release                   # iOS（需 macOS + Xcode）
-flutter build macos --release                 # macOS
+flutter build apk --release --target-platform android-arm64  # Android 仅 arm64（同 CI）
+flutter build appbundle --release                            # Android 通用 AAB
+flutter build ios --release                                  # iOS（需 macOS + Xcode）
+FLUTTER_XCODE_ARCHS=arm64 flutter build macos --release      # macOS 仅 arm64（同 CI）
 flutter build windows --release               # Windows
 flutter build linux --release                 # Linux
 ```
