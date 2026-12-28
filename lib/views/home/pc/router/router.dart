@@ -137,11 +137,14 @@ class ShellOverlayRouteObserver extends NavigatorObserver {
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    // 菜单、对话框、底部弹窗等弹层路由不属于页面切换，不更新选中态
+    if (route is! PageRoute) return;
     _sync(route);
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is! PageRoute) return;
     _sync(previousRoute);
   }
 

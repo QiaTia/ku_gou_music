@@ -38,23 +38,32 @@ class DesktopWindowRouteObserver extends NavigatorObserver {
     DesktopWindowBridge.immersiveTopBar.value = _usesImmersiveTopBar(route);
   }
 
+  /// 仅页面路由（PageRoute）代表壳层/页面切换；菜单、对话框、底部弹窗等
+  /// 弹层路由不改写当前页面状态，否则播放页打开「更多」菜单会被误判为
+  /// 回到主壳层，导致顶部退出沉浸并重新露出标题栏与侧栏按钮。
+  static bool _isPageRoute(Route<dynamic>? route) => route is PageRoute;
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (!_isPageRoute(route)) return;
     _syncFromRoute(route);
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (!_isPageRoute(route)) return;
     _syncFromRoute(previousRoute);
   }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (!_isPageRoute(newRoute)) return;
     _syncFromRoute(newRoute);
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (!_isPageRoute(route)) return;
     _syncFromRoute(previousRoute);
   }
 }

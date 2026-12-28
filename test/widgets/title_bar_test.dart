@@ -297,5 +297,116 @@ void main() {
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     });
+
+    testWidgets('播放页打开「更多」弹层菜单不退出沉浸，也不显示侧栏折叠按钮', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: [DesktopWindowRouteObserver()],
+          builder: (context, child) =>
+              DesktopWindowFrame(child: child ?? const SizedBox.shrink()),
+          routes: {
+            '/player': (_) => Scaffold(
+              body: Center(
+                child: PopupMenuButton<String>(
+                  tooltip: '更多',
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'fullscreen', child: Text('全屏播放')),
+                  ],
+                  onSelected: (_) {},
+                ),
+              ),
+            ),
+          },
+          home: const Scaffold(body: Text('shell-page')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Navigator.of(
+        tester.element(find.text('shell-page')),
+      ).pushNamed('/player');
+      await tester.pumpAndSettle();
+      expect(DesktopWindowBridge.immersiveTopBar.value, isTrue);
+      expect(DesktopWindowBridge.sidebarVisible.value, isFalse);
+
+      final toggleFinder = find.byKey(
+        const ValueKey('sidebarCollapseToggle'),
+      );
+      expect(toggleFinder, findsNothing);
+
+      // 打开「更多」菜单（PopupRoute）不应被误判为回到主壳层
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('全屏播放'), findsOneWidget);
+      expect(DesktopWindowBridge.immersiveTopBar.value, isTrue);
+      expect(DesktopWindowBridge.sidebarVisible.value, isFalse);
+      expect(toggleFinder, findsNothing);
+
+      final barFinder = find.byKey(const ValueKey('desktopCustomTitleBar'));
+      final barContainer = tester.widget<AnimatedContainer>(barFinder);
+      expect(
+        (barContainer.decoration as BoxDecoration?)?.color,
+        Colors.transparent,
+      );
+
+      // 关闭菜单后仍保持沉浸状态
+      await tester.tap(find.text('全屏播放'));
+      await tester.pumpAndSettle();
+      expect(DesktopWindowBridge.immersiveTopBar.value, isTrue);
+      expect(DesktopWindowBridge.sidebarVisible.value, isFalse);
+      expect(toggleFinder, findsNothing);
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('二级页面打开对话框不恢复侧栏折叠按钮', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: [DesktopWindowRouteObserver()],
+          builder: (context, child) =>
+              DesktopWindowFrame(child: child ?? const SizedBox.shrink()),
+          routes: {
+            '/settings': (_) => Scaffold(
+              body: Center(
+                child: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => const AlertDialog(content: Text('确认弹窗')),
+                    ),
+                    child: const Text('打开弹窗'),
+                  ),
+                ),
+              ),
+            ),
+          },
+          home: const Scaffold(body: Text('shell-page')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Navigator.of(
+        tester.element(find.text('shell-page')),
+      ).pushNamed('/settings');
+      await tester.pumpAndSettle();
+      expect(DesktopWindowBridge.sidebarVisible.value, isFalse);
+
+      final toggleFinder = find.byKey(
+        const ValueKey('sidebarCollapseToggle'),
+      );
+      expect(toggleFinder, findsNothing);
+
+      await tester.tap(find.text('打开弹窗'));
+      await tester.pumpAndSettle();
+      expect(find.text('确认弹窗'), findsOneWidget);
+      expect(DesktopWindowBridge.sidebarVisible.value, isFalse);
+      expect(toggleFinder, findsNothing);
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
   });
 }
