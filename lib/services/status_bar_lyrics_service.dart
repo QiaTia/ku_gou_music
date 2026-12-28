@@ -20,6 +20,25 @@ class StatusBarLyricLine {
 final RegExp _lrcTimeTag = RegExp(r'\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]');
 final RegExp _inlineTag = RegExp(r'<[^>]*>');
 
+/// 带刘海屏幕（笔记本内建屏）上状态栏歌词的最大字符数，需与 macOS 原生端
+/// `StatusBarLyricTickerView.notchedMaxCharacters` 保持一致。
+/// 独立显示器由原生端按完整内容展示，不套用该上限。
+const int statusBarNotchMaxTitleChars = 20;
+
+/// 状态栏超长歌词的滚动提前量：在当前行播放到 75% 时就滚完整行，
+/// 让后半句歌词在下一句到来前提前展示，留出阅读时间。
+const double statusBarScrollLeadRatio = 0.25;
+
+/// 状态栏一次展示所需的完整文本、行内播放进度及歌词行索引。
+///
+/// 超长歌词的裁剪、滚动与过渡动画统一由 macOS 原生端按屏幕情况处理。
+class StatusBarDisplayState {
+  final String text;
+  final double? lineProgress;
+  final int? lineIndex;
+  const StatusBarDisplayState(this.text, this.lineProgress, this.lineIndex);
+}
+
 /// 解析 LRC 文本为按时间升序的歌词行，兼容一行多个时间标签。
 List<StatusBarLyricLine> parseStatusBarLyric(String raw) {
   final lines = <StatusBarLyricLine>[];
@@ -92,6 +111,8 @@ class StatusBarLyricsService extends GetxController {
   String? _lastLanguage;
 
   String _lastSentText = '';
+  double? _lastSentProgress;
+  int? _lastSentLineIndex;
   String _lastSentTooltip = '';
   bool? _lastSentIsPlaying;
 
@@ -162,6 +183,8 @@ class StatusBarLyricsService extends GetxController {
       _stopRetryTimer();
       _lines = const [];
       _lastSentText = '';
+      _lastSentProgress = null;
+      _lastSentLineIndex = null;
       _lastSentTooltip = '';
       _lastSentIsPlaying = null;
       if (changed || _supported) {
@@ -283,7 +306,14 @@ class StatusBarLyricsService extends GetxController {
   void _pushUpdate({bool force = false}) {
     if (!_initialized || !_enabled || !_supported) return;
     final song = _music.currentSong;
-    final text = computeDisplayText();
+    final display = _computeDisplay();
+    final text = display.text;
+    // 短文本在刘海屏 20 字符上限内不会被裁剪，无需随进度高频同步；
+    // 仅对可能触发滚动的超长文本下发行内进度。
+    final progress = text.runes.length > statusBarNotchMaxTitleChars
+        ? display.lineProgress
+        : null;
+    final lineIndex = display.lineIndex;
     final tooltip = song == null
         ? ''
         : [song.name, if (song.author.isNotEmpty) song.author].join(' · ');
@@ -291,17 +321,23 @@ class StatusBarLyricsService extends GetxController {
 
     if (!force &&
         text == _lastSentText &&
+        progress == _lastSentProgress &&
+        lineIndex == _lastSentLineIndex &&
         tooltip == _lastSentTooltip &&
         isPlaying == _lastSentIsPlaying) {
       return;
     }
     _lastSentText = text;
+    _lastSentProgress = progress;
+    _lastSentLineIndex = lineIndex;
     _lastSentTooltip = tooltip;
     _lastSentIsPlaying = isPlaying;
 
     unawaited(
       _invoke('updateLyric', {
         'text': text,
+        'lineProgress': progress,
+        'lineIndex': lineIndex,
         'tooltip': tooltip,
         'isPlaying': isPlaying,
         'labels': _labels,
@@ -309,15 +345,26 @@ class StatusBarLyricsService extends GetxController {
     );
   }
 
-  /// 根据当前播放进度计算状态栏展示文本；暴露为公开只读便于无原生环境验证。
-  String computeDisplayText() {
-    if (!_initialized) return '';
+  /// 根据当前播放进度计算状态栏展示的完整文本；裁剪与滚动由原生端渲染。
+  /// 暴露为公开只读便于无原生环境验证。
+  String computeDisplayText() => _computeDisplay().text;
+
+  /// 当前状态栏展示状态（完整文本、行内进度、歌词行索引），便于无原生环境验证。
+  @visibleForTesting
+  StatusBarDisplayState computeDisplayState() => _computeDisplay();
+
+  StatusBarDisplayState _computeDisplay() {
+    if (!_initialized) return const StatusBarDisplayState('', null, null);
     final song = _music.currentSong;
-    if (song == null) return '♪ KuGou Music';
+    if (song == null) {
+      return const StatusBarDisplayState('♪ KuGou Music', null, null);
+    }
     final songLabel = song.author.isEmpty
         ? song.name
         : '${song.name} - ${song.author}';
-    if (_lines.isEmpty) return songLabel;
+    if (_lines.isEmpty) {
+      return StatusBarDisplayState(songLabel, null, null);
+    }
 
     final positionMs = _music.position.inMilliseconds;
     // 二分查找最后一条时间 <= 当前进度的歌词
@@ -335,17 +382,37 @@ class StatusBarLyricsService extends GetxController {
     }
 
     // 首句前展示歌曲名，进入歌词后展示当前行。
-    if (activeIndex < 0) return songLabel;
-    final current = _lines[activeIndex];
-    if (activeIndex + 1 < _lines.length) {
-      final next = _lines[activeIndex + 1];
-      // 超过 6 秒且下一句尚未到来的长间奏展示音符占位。
-      if (positionMs - current.timeMs >= 6000 &&
-          next.timeMs - positionMs >= 6000) {
-        return '♩ ♩ ♩';
-      }
+    if (activeIndex < 0) {
+      return StatusBarDisplayState(songLabel, null, null);
     }
-    return current.text;
+    final current = _lines[activeIndex];
+    final hasNext = activeIndex + 1 < _lines.length;
+    final next = hasNext ? _lines[activeIndex + 1] : null;
+    // 超过 6 秒且下一句尚未到来的长间奏展示音符占位。
+    if (next != null &&
+        positionMs - current.timeMs >= 6000 &&
+        next.timeMs - positionMs >= 6000) {
+      return const StatusBarDisplayState('♩ ♩ ♩', null, null);
+    }
+
+    final endMs = next?.timeMs ?? _estimateLastLineEndMs(song, current.timeMs);
+    final spanMs = endMs - current.timeMs;
+    final rawProgress = spanMs <= 0
+        ? 0.0
+        : ((positionMs - current.timeMs) / spanMs).clamp(0.0, 1.0).toDouble();
+    // 提前一部分进度完成整行滚动，避免尾部歌词拖到句末才出现。
+    final scrollProgress = (rawProgress / (1 - statusBarScrollLeadRatio))
+        .clamp(0.0, 1.0)
+        .toDouble();
+    return StatusBarDisplayState(current.text, scrollProgress, activeIndex);
+  }
+
+  /// 最后一句歌词没有下一句时间戳，用歌曲时长估算滚动区间。
+  int _estimateLastLineEndMs(SongItemStruct song, int lineStartMs) {
+    final durationMs = _music.duration.inMilliseconds;
+    if (durationMs > lineStartMs) return durationMs;
+    if (song.timelen > lineStartMs) return song.timelen;
+    return lineStartMs + 10000;
   }
 
   /// 处理原生状态栏菜单回调，同时允许测试直接驱动。

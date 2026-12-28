@@ -91,6 +91,10 @@ void main() {
     expect(lines.map((e) => e.text), ['前一句', '重复歌词', '增强标签', '后一句', '重复歌词']);
   });
 
+  test('状态栏歌词最大字符常量与原生端保持同步', () {
+    expect(statusBarNotchMaxTitleChars, 20);
+  });
+
   group('StatusBarLyricsService', () {
     late SettingsController settings;
     late AudioService audio;
@@ -192,6 +196,93 @@ void main() {
               (c.arguments as Map)['enabled'] == false,
         ),
         isTrue,
+      );
+    });
+
+    testWidgets('超长歌词下发完整文本与行内进度供原生平滑滚动', (tester) async {
+      const longLine = 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
+      final service = StatusBarLyricsService(
+        supported: true,
+        lyricLoader: (song) async => '[00:00.00]$longLine\n[00:10.00]第二句',
+      );
+      Get.put(service);
+
+      audio.currentSong.value = _song('hash_long_line', '长歌词歌曲');
+      audio.position.value = Duration.zero;
+      settings.values['statusBarLyrics'] = 'on';
+      await _pumpMicrotasks(tester);
+
+      expect(service.computeDisplayText(), longLine);
+      var state = service.computeDisplayState();
+      expect(state.text, longLine);
+      expect(state.lineProgress, 0.0);
+      expect(state.lineIndex, 0);
+      var lastUpdate = nativeCalls.lastWhere((c) => c.method == 'updateLyric');
+      expect((lastUpdate.arguments as Map)['text'], longLine);
+      expect((lastUpdate.arguments as Map)['lineProgress'], 0.0);
+      expect((lastUpdate.arguments as Map)['lineIndex'], 0);
+
+      // 行内播放到 50% 时，滚动进度已提前到 2/3
+      audio.position.value = const Duration(milliseconds: 5000);
+      await _pumpMicrotasks(tester);
+      state = service.computeDisplayState();
+      expect(state.lineProgress, closeTo(2 / 3, 0.001));
+      lastUpdate = nativeCalls.lastWhere((c) => c.method == 'updateLyric');
+      expect((lastUpdate.arguments as Map)['text'], longLine);
+      expect(
+        (lastUpdate.arguments as Map)['lineProgress'],
+        closeTo(2 / 3, 0.001),
+      );
+
+      // 行内 75% 前就应完成最后一段滚动，留出时间阅读后半句
+      audio.position.value = const Duration(milliseconds: 7500);
+      await _pumpMicrotasks(tester);
+      expect(service.computeDisplayState().lineProgress, 1.0);
+      lastUpdate = nativeCalls.lastWhere((c) => c.method == 'updateLyric');
+      expect((lastUpdate.arguments as Map)['lineProgress'], 1.0);
+
+      // 短歌词不需要滚动，进度变化不再触发高频原生调用
+      audio.position.value = const Duration(milliseconds: 12000);
+      await _pumpMicrotasks(tester);
+      expect(service.computeDisplayText(), '第二句');
+      expect(
+        service.computeDisplayState().lineProgress,
+        closeTo(0.04 / 0.75, 0.001),
+      );
+      lastUpdate = nativeCalls.lastWhere((c) => c.method == 'updateLyric');
+      expect((lastUpdate.arguments as Map)['text'], '第二句');
+      expect((lastUpdate.arguments as Map)['lineProgress'], isNull);
+      expect((lastUpdate.arguments as Map)['lineIndex'], 1);
+
+      final callsBefore = nativeCalls.length;
+      audio.position.value = const Duration(milliseconds: 13000);
+      await _pumpMicrotasks(tester);
+      expect(nativeCalls.length, callsBefore);
+    });
+
+    testWidgets('最后一句歌词按歌曲时长估算行内进度', (tester) async {
+      const lastLine = '只是最后一句比较长的歌词内容用来验证滚动进度估算';
+      final service = StatusBarLyricsService(
+        supported: true,
+        lyricLoader: (song) async => '[00:10.00]$lastLine',
+      );
+      Get.put(service);
+
+      // _song 的 timelen 为 60000ms，最后一句从 10000ms 开始，中点 35000ms
+      audio.currentSong.value = _song('hash_last_long', '尾句歌曲');
+      settings.values['statusBarLyrics'] = 'on';
+      await _pumpMicrotasks(tester);
+      audio.position.value = const Duration(milliseconds: 35000);
+      await _pumpMicrotasks(tester);
+
+      final state = service.computeDisplayState();
+      expect(state.text, lastLine);
+      expect(state.lineProgress, closeTo(2 / 3, 0.001));
+      final lastUpdate = nativeCalls.lastWhere((c) => c.method == 'updateLyric');
+      expect((lastUpdate.arguments as Map)['text'], lastLine);
+      expect(
+        (lastUpdate.arguments as Map)['lineProgress'],
+        closeTo(2 / 3, 0.001),
       );
     });
 
