@@ -6,6 +6,9 @@
 #        Android(arm64 APK + 通用 AAB)
 #
 #  说明：
+#   - 任一构建 job 成功即发布 Release（macOS 失败不阻断 Android/Windows 发版）；
+#     macOS 失败时会将完整构建日志上传为 macos-build-error-log artifact 并写入
+#     Job Summary / ::error:: 注解，方便定位问题
 #   - Flutter 3.44.1 的 build windows / build macos 不支持 --target-platform，
 #     产物架构由 runner 主机决定；macOS 通过 FLUTTER_XCODE_ARCHS=arm64 在 Intel
 #     runner 上交叉编译出纯 arm64 应用（避开 arm64 托管 runner 容量问题）
@@ -196,7 +199,55 @@ jobs:
         run: flutter pub get
 
       - name: Build macOS (release)
-        run: flutter build macos --release
+        run: |
+          set -o pipefail
+          flutter build macos --release 2>&1 | tee macos-build.log
+
+      # 无论失败在 flutter build、打包还是上传前，都把错误摘要写进 Summary 与注解，
+      # 并保留完整日志为 artifact（失败步骤仍会让 build-macos job 判定为失败）
+      - name: Diagnose macOS failure
+        if: failure()
+        run: |
+          LOG="macos-build.log"
+          if [ -f "$LOG" ]; then
+            cp "$LOG" macos-build-error.log
+            ERROR_LINES="$(grep -iE 'error:|error |fatal|failed|exception|undefined|cannot|no such|❌' "$LOG" | tail -n 50 || true)"
+          else
+            ERROR_LINES=""
+          fi
+          {
+            echo "## macOS 构建失败诊断"
+            echo ""
+            echo "完整日志见本次运行的 \`macos-build-error-log\` artifact。"
+            echo ""
+            echo "\`\`\`text"
+            if [ -n "$ERROR_LINES" ]; then
+              echo "$ERROR_LINES"
+            else
+              echo "(未捕获到关键字错误行，请查看完整日志)"
+            fi
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$ERROR_LINES" ]; then
+            printf '%s\n' "$ERROR_LINES" | tail -n 15 \
+              | while IFS= read -r line; do
+                  line="${line//$'\r'/}"
+                  line="${line//%/%25}"
+                  echo "::error::${line:0:240}"
+                done
+          else
+            echo "::error::macOS 构建失败，请下载 macos-build-error-log artifact 查看完整日志"
+          fi
+
+      - name: Upload macOS failure log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: macos-build-error-log
+          path: macos-build-error.log
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Package macOS
         run: |
@@ -228,24 +279,60 @@ jobs:
   # ---------------------------------------------------------------------------
   release:
     name: Publish Release
-    if: github.event_name == 'push'
+    # 只要有一个平台构建成功就发版，macOS 失败不阻断 Android/Windows Release
+    if: >-
+      github.event_name == 'push' && !cancelled() &&
+      (needs.build-android.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
     needs: [build-android, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: artifacts
           merge-multiple: true
+          if-no-files-found: ignore
 
       - name: List artifacts
-        run: find artifacts -type f -exec ls -lh {} \;
+        run: |
+          if [ -d artifacts ]; then
+            find artifacts -type f -exec ls -lh {} \;
+          else
+            echo "No artifacts found"
+          fi
+
+      - name: Prepare release notes
+        id: notes
+        env:
+          ANDROID_RESULT: ${{ needs.build-android.result }}
+          WINDOWS_RESULT: ${{ needs.build-windows.result }}
+          MACOS_RESULT: ${{ needs.build-macos.result }}
+        run: |
+          {
+            echo "## 构建结果"
+            echo ""
+            echo "- Android: $ANDROID_RESULT"
+            echo "- Windows: $WINDOWS_RESULT"
+            echo "- macOS: $MACOS_RESULT"
+            if [ "$MACOS_RESULT" != "success" ]; then
+              echo ""
+              echo "> 本次 Release 不含 macOS 安装包；macOS 构建错误日志见该次 Actions 运行的 \`macos-build-error-log\` artifact 与 Job Summary。"
+            fi
+          } > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "body<<RELEASE_NOTES_EOF"
+            cat release-notes.md
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
+          body: ${{ steps.notes.outputs.body }}
           generate_release_notes: true
           files: artifacts/*
         env:

@@ -27,6 +27,8 @@ git push origin v1.0.0
 
 所有产物汇总后由 `release` job 通过 `softprops/action-gh-release` 发布到对应 tag 的 GitHub Release，并自动生成 Release Notes。
 
+> **部分平台失败仍会发版**：只要 Android / Windows / macOS 中至少一个构建成功，就会创建 Release，并在 Release Notes 中标注各平台结果。macOS 失败时，`flutter build macos --release` 的完整输出会保存为 `macos-build-error-log` artifact，关键错误行同时写入 Job Summary 与 `::error::` 注解，可在 Actions 运行页直接查看。
+
 每个 job 的固定流程：checkout → Flutter 3.44.1（stable，缓存）→ `flutter pub get` → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
 
 > `.freezed.dart` / `.g.dart` 生成代码已全部提交到仓库，CI 不执行 `build_runner`（模型改动请在本地重新生成后提交）。
