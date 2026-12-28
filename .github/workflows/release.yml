@@ -2,12 +2,13 @@
 #  Release Build — 推送 tag 时自动构建 Windows / macOS / Android 发行版
 # =============================================================================
 #  触发：git push 任意 tag（如 v1.0.0、release/1.0.0）
-#  产出：GitHub Release 附件，包含 Windows(x64) / macOS(x64) /
-#        Android(按 ABI 拆分的 APK + 通用 AAB)
+#  产出：GitHub Release 附件，包含 Windows(x64) / macOS(arm64) /
+#        Android(arm64 APK + 通用 AAB)
 #
 #  说明：
 #   - Flutter 3.44.1 的 build windows / build macos 不支持 --target-platform，
-#     产物架构由 runner 主机决定：windows-latest 为 x64，macos-15-intel 为 x64
+#     产物架构由 runner 主机决定；macOS 通过 FLUTTER_XCODE_ARCHS=arm64 在 Intel
+#     runner 上交叉编译出纯 arm64 应用（避开 arm64 托管 runner 容量问题）
 #   - macOS 不配置 Apple 证书，采用 ad-hoc 签名；如需分发给他人请自行重签
 #   - freezed / json_serializable 生成文件已提交到仓库，CI 不执行 build_runner
 #   - Android 支持自定义签名：在仓库 Settings → Secrets 配置
@@ -35,10 +36,10 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Android：按 ABI 拆分 APK + 通用 AAB
+  # Android：仅 arm64 APK + 通用 AAB
   # ---------------------------------------------------------------------------
   build-android:
-    name: Android (APK + AAB)
+    name: Android (arm64 APK + AAB)
     runs-on: ubuntu-latest
     # secrets 不能直接在 step 的 if 中引用，需先映射到 env
     env:
@@ -102,17 +103,13 @@ jobs:
             mv android/key.properties.tmp android/key.properties
           fi
 
-      - name: Build APK (split per ABI)
-        run: flutter build apk --release --split-per-abi
+      - name: Build APK (arm64 only)
+        run: flutter build apk --release --target-platform android-arm64
 
-      - name: Rename APKs by ABI
+      - name: Rename APK
         run: |
-          cd build/app/outputs/flutter-apk
-          for f in app-*-release.apk; do
-            abi="${f#app-}"
-            abi="${abi%-release.apk}"
-            mv "$f" "$GITHUB_WORKSPACE/kugou-music-android-$abi.apk"
-          done
+          mv build/app/outputs/flutter-apk/app-release.apk \
+            "$GITHUB_WORKSPACE/kugou-music-android-arm64.apk"
 
       # AAB：Google Play 上架用，单一通用包（不做 ABI 拆分）
       - name: Build App Bundle (AAB)
@@ -128,7 +125,7 @@ jobs:
         with:
           name: android
           path: |
-            kugou-music-android-*.apk
+            kugou-music-android-arm64.apk
             kugou-music-android.aab
           retention-days: 30
 
@@ -167,12 +164,13 @@ jobs:
           retention-days: 30
 
   # ---------------------------------------------------------------------------
-  # macOS：macos-15-intel (x64；arm64 托管 runner 容量不足时的稳定选择)
+  # macOS：在 Intel runner 上交叉编译纯 arm64 应用
   # ---------------------------------------------------------------------------
   build-macos:
-    name: macOS (x64)
+    name: macOS (arm64)
     runs-on: macos-15-intel
     env:
+      FLUTTER_XCODE_ARCHS: arm64    # 透传 ARCHS=arm64 给 xcodebuild，含 Dart AOT 快照
       DEVELOPMENT_TEAM: ""          # 不配置证书 -> ad-hoc 签名
       CODE_SIGN_IDENTITY: "-"
     steps:
@@ -198,14 +196,21 @@ jobs:
             echo "::error::No .app bundle found in build/macos/Build/Products/Release"
             exit 1
           fi
+          BIN="$(find "$APP/Contents/MacOS" -maxdepth 1 -type f -print -quit)"
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "macOS binary architectures: $ARCHS"
+          if [ "$ARCHS" != "arm64" ]; then
+            echo "::error::Expected arm64-only macOS binary, got: $ARCHS"
+            exit 1
+          fi
           echo "Packaging $APP"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "kugou-music-macos-x64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "kugou-music-macos-arm64.zip"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-x64
-          path: kugou-music-macos-x64.zip
+          name: macos-arm64
+          path: kugou-music-macos-arm64.zip
           retention-days: 30
 
   # ---------------------------------------------------------------------------
