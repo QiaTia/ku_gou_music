@@ -70,8 +70,8 @@ jobs:
       - name: Decode Android signing keystore
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         run: |
-          # 去掉复制时可能带入的空白与引号，严格解码
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \t\r\n"\'' \
+          # 去掉复制时可能带入的空白，严格解码
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' \
             | base64 --decode > android/app/upload-keystore.jks
           echo "Decoded keystore size: $(wc -c < android/app/upload-keystore.jks) bytes"
           # PKCS12 格式的 keystore 不支持单独的 key 密码，key 密码必须等于 store 密码
