@@ -23,7 +23,7 @@ git push origin v1.0.0
 | --- | --- | --- | --- |
 | Android | arm64-v8a / armeabi-v7a / x86_64 | ubuntu-latest | `kugou-music-android-{abi}.apk`（split-per-ABI）+ `kugou-music-android.aab` |
 | Windows | x64 | windows-latest | `kugou-music-windows-x64.zip` |
-| macOS | arm64 | macos-latest | `kugou-music-macos-arm64.zip`（ad-hoc 签名） |
+| macOS | arm64 | macos-15 | `kugou-music-macos-arm64.zip`（ad-hoc 签名） |
 
 所有产物汇总后由 `release` job 通过 `softprops/action-gh-release` 发布到对应 tag 的 GitHub Release，并自动生成 Release Notes。
 
@@ -31,7 +31,7 @@ git push origin v1.0.0
 
 > `.freezed.dart` / `.g.dart` 生成代码已全部提交到仓库，CI 不执行 `build_runner`（模型改动请在本地重新生成后提交）。
 
-> Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`，产物架构由 runner 主机决定（`windows-latest` 为 x64，`macos-latest` 为 Apple Silicon arm64）。如需其他架构，需更换对应架构的 runner。
+> Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`，产物架构由 runner 主机决定（`windows-latest` 为 x64，`macos-15` 为 Apple Silicon arm64）。如需其他架构，需更换对应架构的 runner。
 
 ### Android 签名（可选）
 

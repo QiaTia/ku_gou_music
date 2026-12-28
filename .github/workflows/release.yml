@@ -7,7 +7,7 @@
 #
 #  说明：
 #   - Flutter 3.44.1 的 build windows / build macos 不支持 --target-platform，
-#     产物架构由 runner 主机决定：windows-latest 为 x64，macos-latest 为 arm64
+#     产物架构由 runner 主机决定：windows-latest 为 x64，macos-15 为 arm64
 #   - macOS 不配置 Apple 证书，采用 ad-hoc 签名；如需分发给他人请自行重签
 #   - freezed / json_serializable 生成文件已提交到仓库，CI 不执行 build_runner
 #   - Android 支持自定义签名：在仓库 Settings → Secrets 配置
@@ -140,11 +140,11 @@ jobs:
           retention-days: 30
 
   # ---------------------------------------------------------------------------
-  # macOS：macos-latest (Apple Silicon / arm64)
+  # macOS：macos-15 (Apple Silicon / arm64)
   # ---------------------------------------------------------------------------
   build-macos:
     name: macOS (arm64)
-    runs-on: macos-latest
+    runs-on: macos-15
     env:
       DEVELOPMENT_TEAM: ""          # 不配置证书 -> ad-hoc 签名
       CODE_SIGN_IDENTITY: "-"
