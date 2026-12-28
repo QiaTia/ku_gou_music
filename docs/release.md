@@ -27,7 +27,9 @@ git push origin v1.0.0
 
 所有产物汇总后由 `release` job 通过 `softprops/action-gh-release` 发布到对应 tag 的 GitHub Release，并自动生成 Release Notes。
 
-每个 job 的固定流程：checkout → Flutter 3.44.1（stable，缓存）→ `flutter pub get` → `dart run build_runner` 代码生成 → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
+每个 job 的固定流程：checkout → Flutter 3.44.1（stable，缓存）→ `flutter pub get` → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
+
+> `.freezed.dart` / `.g.dart` 生成代码已全部提交到仓库，CI 不执行 `build_runner`（模型改动请在本地重新生成后提交）。
 
 > Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`，产物架构由 runner 主机决定（`windows-latest` 为 x64，`macos-latest` 为 Apple Silicon arm64）。如需其他架构，需更换对应架构的 runner。
 
