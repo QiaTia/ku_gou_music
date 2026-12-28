@@ -23,7 +23,7 @@ git push origin v1.0.0
 | --- | --- | --- | --- |
 | Android | arm64-v8a / armeabi-v7a / x86_64 | ubuntu-latest | `kugou-music-android-{abi}.apk`（split-per-ABI）+ `kugou-music-android.aab` |
 | Windows | x64 | windows-latest | `kugou-music-windows-x64.zip` |
-| macOS | arm64 | macos-15 | `kugou-music-macos-arm64.zip`（ad-hoc 签名） |
+| macOS | x64 | macos-15-intel | `kugou-music-macos-x64.zip`（ad-hoc 签名） |
 
 所有产物汇总后由 `release` job 通过 `softprops/action-gh-release` 发布到对应 tag 的 GitHub Release，并自动生成 Release Notes。
 
@@ -31,7 +31,7 @@ git push origin v1.0.0
 
 > `.freezed.dart` / `.g.dart` 生成代码已全部提交到仓库，CI 不执行 `build_runner`（模型改动请在本地重新生成后提交）。
 
-> Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`，产物架构由 runner 主机决定（`windows-latest` 为 x64，`macos-15` 为 Apple Silicon arm64）。如需其他架构，需更换对应架构的 runner。
+> Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`，产物架构由 runner 主机决定（`windows-latest` 为 x64，`macos-15-intel` 为 Intel x64）。macOS 改用 Intel runner 是因为当前 GitHub 托管 macOS arm64 runner 容量紧张、作业常无法分配；x64 版在 Apple Silicon Mac 上可通过 Rosetta 2 运行。待 arm64 容量恢复后可改回 `macos-15` / `macos-latest`。
 
 ### Android 签名（可选）
 
@@ -43,6 +43,8 @@ git push origin v1.0.0
 | `ANDROID_KEY_ALIAS` | key 别名 |
 | `ANDROID_KEY_PASSWORD` | key 密码 |
 | `ANDROID_STORE_PASSWORD` | keystore 密码 |
+
+> 可用 `keytool -list -keystore upload-keystore.jks` 查看 keystore 内实际别名。CI 在构建前会校验别名/密码：若 `ANDROID_KEY_ALIAS` 与证书不匹配，会自动检测并使用实际别名（给出 warning）；PKCS12 格式（.p12 改名为 .jks）会自动采用 store 密码作为 key 密码，避免长时间编译后才报签名错误。
 
 ### 注意事项
 
