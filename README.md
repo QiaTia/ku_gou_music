@@ -83,7 +83,7 @@ flutter test integration_test/app_flow_test.dart    # 集成测试（需模拟�
 
 ## 📦 发布
 
-推送 `v*` 格式的 tag 即触发 GitHub Actions 跨平台打包（Android APK/AAB、iOS、macOS、Windows、Linux，按 CPU 架构拆分）并自动创建 Release。详见 [docs/release.md](docs/release.md)。
+推送任意 tag 即触发 GitHub Actions 构建 Windows / macOS / Android 发行版（Android APK/AAB、Windows x64、macOS arm64）并自动创建 Release。详见 [docs/release.md](docs/release.md)。
 
 ## 🗂️ 项目结构
 
