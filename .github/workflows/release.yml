@@ -115,6 +115,22 @@ jobs:
             mv android/key.properties.tmp android/key.properties
           fi
 
+      # 预装 Flutter 对应版本的 NDK 并重试，规避 Gradle 自动下载 NDK 时偶发的压缩包损坏
+      - name: Pre-install Android NDK
+        run: |
+          NDK_VERSION="$(grep -oP "const ndkVersion = '\K[^']+" "$FLUTTER_ROOT/packages/flutter_tools/lib/src/android/gradle_utils.dart")"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          for attempt in 1 2 3; do
+            if yes | "$SDKMANAGER" --install "ndk;$NDK_VERSION"; then
+              echo "NDK $NDK_VERSION installed"
+              exit 0
+            fi
+            echo "::warning::NDK $NDK_VERSION 安装失败（第 $attempt 次），清理后重试"
+            rm -rf "$ANDROID_HOME/ndk/$NDK_VERSION"
+          done
+          echo "::error::无法安装 NDK $NDK_VERSION"
+          exit 1
+
       - name: Build APK (arm64 only)
         run: flutter build apk --release --target-platform android-arm64
 
