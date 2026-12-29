@@ -294,7 +294,6 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-          if-no-files-found: ignore
 
       - name: List artifacts
         run: |
