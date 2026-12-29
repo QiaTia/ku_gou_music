@@ -182,9 +182,11 @@ jobs:
     name: macOS (arm64)
     runs-on: macos-15-intel
     env:
-      FLUTTER_XCODE_ARCHS: arm64    # 透传 ARCHS=arm64 给 xcodebuild，含 Dart AOT 快照
-      DEVELOPMENT_TEAM: ""          # 不配置证书 -> ad-hoc 签名
-      CODE_SIGN_IDENTITY: "-"
+      FLUTTER_XCODE_ARCHS: arm64             # 透传 ARCHS=arm64 给 xcodebuild，含 Dart AOT 快照
+      FLUTTER_XCODE_CODE_SIGN_STYLE: Manual  # 覆盖工程中的 Automatic 签名，免开发团队
+      FLUTTER_XCODE_CODE_SIGN_IDENTITY: "-"  # ad-hoc 签名
+      FLUTTER_XCODE_DEVELOPMENT_TEAM: ""
+      FLUTTER_XCODE_CODE_SIGNING_REQUIRED: "NO"
     steps:
       - uses: actions/checkout@v4
 
