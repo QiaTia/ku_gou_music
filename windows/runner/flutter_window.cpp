@@ -1,8 +1,11 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <variant>
 
+#include "desktop_multi_window/desktop_multi_window_plugin.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "utils.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,10 +28,44 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  system_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "ku_gou_music/system",
+          &flutter::StandardMethodCodec::GetInstance());
+  system_channel_->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
+        if (call.method_name() == "setPreventSleep") {
+          bool enabled = false;
+          if (call.arguments() &&
+              std::holds_alternative<bool>(*call.arguments())) {
+            enabled = std::get<bool>(*call.arguments());
+          }
+          EXECUTION_STATE flags = ES_CONTINUOUS;
+          if (enabled) {
+            flags |= ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED;
+          }
+          ::SetThreadExecutionState(flags);
+          result->Success(flutter::EncodableValue(true));
+        } else {
+          result->NotImplemented();
+        }
+      });
+  // 桌面歌词等子窗口各自拥有独立引擎，需要为新窗口注册全部插件
+  DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {
+    auto* flutter_view_controller =
+        reinterpret_cast<flutter::FlutterViewController*>(controller);
+    auto* registry = flutter_view_controller->engine();
+    RegisterPlugins(registry);
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+  const bool start_minimized = IsAppSettingEnabled("startMinimized");
+  flutter_controller_->engine()->SetNextFrameCallback([this, start_minimized]() {
+    if (!start_minimized) {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -40,6 +77,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (system_channel_) {
+    system_channel_->SetMethodCallHandler(nullptr);
+    system_channel_.reset();
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

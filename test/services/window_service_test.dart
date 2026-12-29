@@ -37,7 +37,7 @@ void main() {
       const MethodChannel('flutter/system_tray'),
       (call) async {
         trayCalls.add(call);
-        return call.method == 'InitSystemTray' ? true : null;
+        return true;
       },
     );
   });
@@ -87,6 +87,19 @@ void main() {
     WindowService.instance.onWindowClose();
     await _flushMicrotasks();
     expect(windowCalls.where((c) => c.method == 'destroy'), hasLength(1));
+    expect(windowCalls.where((c) => c.method == 'hide'), hasLength(1));
+  });
+
+  test('启动时最小化：托盘可用时隐藏主窗口', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    Get.put<SettingsController>(_FakeSettingsController());
+
+    await WindowService.instance.init(
+      minimizeToTray: true,
+      customTrayMenu: false,
+      startMinimized: true,
+    );
+
     expect(windowCalls.where((c) => c.method == 'hide'), hasLength(1));
   });
 }

@@ -8,6 +8,7 @@ import 'package:get_storage/get_storage.dart';
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/models/settings/settings_model.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
+import 'package:ku_gou_music/services/audio_output_service.dart';
 import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
@@ -382,6 +383,92 @@ void main() {
     }
 
     GetStorage(SettingsController.boxName).write('statusBarLyrics', 'off');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('声音设置：启动问候语可切换，音频输出设备列表可切换并处理失败', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final settings = Get.find<SettingsController>();
+    settings.values['greetings'] = 'off';
+    settings.values['audioOutputDevice'] = 'default';
+    settings.values['pauseOnAudioOutputChange'] = 'off';
+    settings.values['loudnessNormalization'] = 'off';
+
+    var setDeviceResult = true;
+    final setDeviceCalls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('ku_gou_music/audio_output'),
+          (MethodCall call) async {
+            if (call.method == 'getAudioOutputDevices') {
+              return [
+                {'id': 'dev-1', 'name': '扬声器', 'isDefault': true},
+                {'id': 'dev-2', 'name': '耳机', 'isDefault': false},
+              ];
+            }
+            if (call.method == 'setAudioOutputDevice') {
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              setDeviceCalls.add(args['id']?.toString() ?? '');
+              return setDeviceResult;
+            }
+            return null;
+          },
+        );
+    if (Get.isRegistered<AudioOutputService>()) {
+      Get.delete<AudioOutputService>(force: true);
+    }
+    final audioOutput = AudioOutputService(
+      isWindows: true,
+      settings: settings,
+      audio: Get.find<AudioService>(),
+    );
+    Get.put<AudioOutputService>(audioOutput);
+
+    await tester.pumpWidget(
+      const GetMaterialApp(locale: Locale('zh', 'CN'), home: SettingsPage()),
+    );
+    await _pumpFrames(tester, 10);
+    await tester.tap(find.text('声音').first);
+    await _pumpFrames(tester, 8);
+
+    // 启动问候语开关
+    expect(find.text('启动问候语'), findsOneWidget);
+    await tester.tap(find.text('启动问候语'));
+    await _pumpFrames(tester, 4);
+    expect(settings.values['greetings'], 'on');
+    await tester.tap(find.text('启动问候语'));
+    await _pumpFrames(tester, 4);
+    expect(settings.values['greetings'], 'off');
+
+    // 打开音频输出设备列表并切换
+    await tester.tap(find.text('音频输出设备'));
+    await _pumpFrames(tester, 8);
+    expect(find.text('耳机'), findsOneWidget);
+    await tester.tap(find.text('耳机'));
+    await _pumpFrames(tester, 8);
+    expect(setDeviceCalls.last, 'dev-2');
+    expect(settings.values['audioOutputDevice'], 'dev-2');
+    expect(find.text('耳机'), findsOneWidget);
+
+    // 切换失败时提示且不写入设置
+    setDeviceResult = false;
+    await tester.tap(find.text('音频输出设备'));
+    await _pumpFrames(tester, 8);
+    await tester.tap(find.textContaining('扬声器'));
+    await _pumpFrames(tester, 8);
+    expect(find.text('切换音频输出设备失败'), findsOneWidget);
+    expect(settings.values['audioOutputDevice'], 'dev-2');
+
+    settings.values['audioOutputDevice'] = 'default';
+    Get.delete<AudioOutputService>(force: true);
+    Get.closeAllSnackbars();
+    await _pumpFrames(tester, 20);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     expect(tester.takeException(), isNull);

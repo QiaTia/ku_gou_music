@@ -2,9 +2,13 @@
 
 #include <flutter_windows.h>
 #include <io.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <cctype>
+#include <fstream>
 #include <iostream>
 
 void CreateAndAttachConsole() {
@@ -39,6 +43,29 @@ std::vector<std::string> GetCommandLineArguments() {
   ::LocalFree(argv);
 
   return command_line_arguments;
+}
+
+bool IsAppSettingEnabled(const std::string& key) {
+  PWSTR documents_path = nullptr;
+  if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr,
+                                  &documents_path))) {
+    return false;
+  }
+  std::wstring settings_path = documents_path;
+  CoTaskMemFree(documents_path);
+  settings_path += L"\\app_settings.gs";
+
+  std::ifstream file(settings_path, std::ios::binary);
+  if (!file) {
+    return false;
+  }
+  std::string content((std::istreambuf_iterator<char>(file)),
+                      std::istreambuf_iterator<char>());
+  content.erase(std::remove_if(content.begin(), content.end(),
+                               [](unsigned char c) { return std::isspace(c); }),
+                content.end());
+  const std::string pattern = "\"" + key + "\":\"on\"";
+  return content.find(pattern) != std::string::npos;
 }
 
 std::string Utf8FromUtf16(const wchar_t* utf16_string) {

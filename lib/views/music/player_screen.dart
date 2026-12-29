@@ -19,6 +19,7 @@ import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
 import '../../controllers/music_controller.dart';
+import '../../controllers/settings_controller.dart';
 
 /// 全屏播放页
 ///
@@ -1148,35 +1149,62 @@ class _SongLyric extends StatefulWidget {
 class _SongLyricState extends State<_SongLyric> {
   final lrcController = LyricController();
   final controller = Get.find<MusicController>();
+  final settings = Get.find<SettingsController>();
   final lyricCache = LyricCacheService();
   late final Worker worker;
+  late final Worker translationWorker;
   LyricStyle? _style;
   int _loadToken = 0;
+  LyricBundle? _bundle;
+  bool _translationEnabled = true;
+
+  bool get _rawTranslationEnabled =>
+      settings.values['lyricsTranslation'] != 'off';
 
   @override
   void initState() {
     super.initState();
+    _translationEnabled = _rawTranslationEnabled;
     onInitLyric();
     lrcController.setOnTapLineCallback((duration) {
       controller.audioService.seek(duration);
     });
     worker = ever(controller.audioService.currentSong, (_) => onInitLyric());
+    translationWorker = ever(settings.values, (_) {
+      final enabled = _rawTranslationEnabled;
+      if (enabled == _translationEnabled) return;
+      _translationEnabled = enabled;
+      _applyLyric();
+    });
   }
 
   Future<void> onInitLyric() async {
     final token = ++_loadToken;
     final song = controller.currentSong;
     if (song == null) {
+      _bundle = null;
       lrcController.loadLyric('[00:00.000] 暂无歌词'.tr);
       return;
     }
 
     final hash = song.hash;
+    _bundle = null;
 
     // 缓存优先并与状态栏歌词共享同一个进行中的下载请求
-    final lyricText = await lyricCache.loadOrFetch(hash);
+    final bundle = await lyricCache.loadOrFetchBundle(hash);
     if (token != _loadToken) return; // 已切歌，丢弃过期结果
-    lrcController.loadLyric(lyricText ?? '[00:00.000] 暂无歌词'.tr);
+    _bundle = bundle;
+    _applyLyric();
+  }
+
+  void _applyLyric() {
+    final main = _bundle?.main;
+    if (main == null || main.isEmpty) {
+      lrcController.loadLyric('[00:00.000] 暂无歌词'.tr);
+      return;
+    }
+    final translation = _translationEnabled ? _bundle?.translation : null;
+    lrcController.loadLyric(main, translationLyric: translation);
   }
 
   LyricStyle _buildStyle() {
@@ -1231,6 +1259,7 @@ class _SongLyricState extends State<_SongLyric> {
   @override
   void dispose() {
     worker.dispose();
+    translationWorker.dispose();
     lrcController.cancelOnTapLineCallback();
     lrcController.dispose();
     super.dispose();

@@ -123,7 +123,7 @@ String decodeLyrics(dynamic val) {
   }
   
   try {
-    final inflateData = Inflate(krcBytes).getBytes();
+    final inflateData = const ZLibDecoder().decodeBytes(krcBytes);
     return utf8.decode(inflateData);
   } catch (e) {
     return '';

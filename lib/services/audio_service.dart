@@ -12,6 +12,7 @@ import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:ku_gou_music/models/audio_quality.dart';
+import 'package:ku_gou_music/models/song_loudness.dart';
 import 'song_cache_service.dart';
 import 'play_history_service.dart';
 
@@ -92,12 +93,15 @@ class AudioService extends GetxService {
   /// 当前歌曲的响度增益系数（线性，0.01~3.0），无数据时为 1.0
   double _currentLoudnessGain = 1.0;
 
-  /// 已获取过的响度数据（hash -> {volume, volume_gain, volume_peak}），
-  /// 命中本地缓存时用于补齐当前歌曲的响度数据
-  final Map<String, Map<String, dynamic>> _loudnessByHash = {};
+  /// 已获取过的响度数据（hash -> 响度信息），
+  /// 用于切歌与缓存命中时计算当前歌曲的响度增益
+  final Map<String, SongLoudness> _loudnessByHash = {};
 
   /// 记录最近一次应用的音质设置，用于检测设置变化
   String _lastQualitySetting = '';
+
+  /// 静音前音量（用于全局快捷键恢复音量）
+  double _volumeBeforeMute = 0.7;
 
   /// 后台预缓存进行中标志
   bool _isPrefetchCaching = false;
@@ -174,32 +178,24 @@ class AudioService extends GetxService {
   }
 
   /// 实际应用到播放器的音量 = 用户音量 × 响度增益
-  /// （just_audio 音量上限 1.0，增益大于 1 的部分会被截断，衰减可完整生效）
+  /// （just_audio 音量上限 1.0，超过部分会被截断，衰减可完整生效）
   void _applyEffectiveVolume() {
-    var gain = loudnessNormalizationEnabled.value ? _currentLoudnessGain : 1.0;
-    if (gain > 1.0) gain = 1.0;
+    final gain = loudnessNormalizationEnabled.value ? _currentLoudnessGain : 1.0;
     player.setVolume((volume.value * gain).clamp(0.0, 1.0));
   }
 
-  /// 响度规格化增益计算（对齐 Vue 版 AudioController.js）：
-  /// 目标响度 -14 LUFS，结合接口返回的 volume_gain 建议值与峰值防削波限制
-  double _computeLoudnessGain(Map<String, dynamic> loudness) {
-    final volumeLufs = (loudness['volume'] as num?)?.toDouble() ?? 0.0;
-    final volumeGain = (loudness['volume_gain'] as num?)?.toDouble() ?? 0.0;
-    final volumePeak = (loudness['volume_peak'] as num?)?.toDouble() ?? 1.0;
-    // 无有效响度数据时不做调整
-    if (volumeLufs == 0.0 && volumeGain == 0.0) return 1.0;
+  /// 根据当前歌曲已缓存的响度数据更新增益并应用
+  void _applyLoudnessForCurrentSong() {
+    final hash = currentSong.value?.hash;
+    final loudness = hash == null ? null : _loudnessByHash[hash];
+    _currentLoudnessGain = loudness?.normalizationGain ?? 1.0;
+    _applyEffectiveVolume();
+  }
 
-    const targetLoudness = -14.0;
-    var gain = math.pow(10, (targetLoudness - volumeLufs) / 20).toDouble();
-    if (volumeGain != 0.0) {
-      gain *= math.pow(10, volumeGain / 20).toDouble();
-    }
-    // 防止削波：应用增益后峰值不超过 0.95
-    if (volumePeak > 0 && volumePeak * gain > 0.95) {
-      gain = 0.95 / volumePeak;
-    }
-    return gain.clamp(0.01, 3.0);
+  /// 仅当 [hash] 仍是当前播放歌曲时应用响度（避免后台预加载下一首时串改当前歌曲增益）
+  void _applyLoudnessIfCurrent(String hash) {
+    if (currentSong.value?.hash != hash) return;
+    _applyLoudnessForCurrentSong();
   }
 
   void _initPlayerListeners() async {
@@ -247,6 +243,8 @@ class AudioService extends GetxService {
       if (index < 0 || index >= songList.length) return;
       currentIndex.value = index;
       currentSong.value = songList[index];
+      // 切歌后按当前歌曲的响度数据重新计算增益
+      _applyLoudnessForCurrentSong();
       // 自动记录播放历史
       _recordPlayHistory(songList[index]);
       final nextIndex = index + 1;
@@ -368,6 +366,16 @@ class AudioService extends GetxService {
   Future<void> setVolume(double value) async {
     volume.value = value;
     _applyEffectiveVolume();
+  }
+
+  /// 静音/恢复音量（全局快捷键「静音」使用）
+  Future<void> toggleMute() async {
+    if (volume.value > 0.0001) {
+      _volumeBeforeMute = volume.value;
+      await setVolume(0);
+    } else {
+      await setVolume(_volumeBeforeMute > 0.0001 ? _volumeBeforeMute : 0.7);
+    }
   }
 
   Future<void> toggleShuffle() async {
@@ -492,10 +500,7 @@ class AudioService extends GetxService {
   /// 获取歌曲播放URL，带试听回退：
   /// 先用当前账号权限请求完整版，若返回空 URL（如 VIP 歌曲无权限），
   /// 自动回退到试听片段（freePart=1）重试。
-  /// 返回 (url列表, 响度数据)——响度数据用于「平衡音频响度」设置。
-  Future<(List<dynamic>, Map<String, dynamic>?)> _fetchPlayUrls(
-    String hash,
-  ) async {
+  Future<_PlayUrlResult> _fetchPlayUrls(String hash) async {
     lastUrlError = null;
     final quality = viperEffectQuality.value.isNotEmpty
         ? viperEffectQuality.value
@@ -507,32 +512,88 @@ class AudioService extends GetxService {
       quality: quality,
       freePart: primaryFreePart,
     );
-    var urls = res.body?['url'];
+    var body = res.body;
+    var urls = body?['url'];
     if (urls is List && urls.isNotEmpty) {
-      return (urls, Map<String, dynamic>.from(res.body ?? {}));
+      return _PlayUrlResult(
+        urls: urls,
+        loudness: SongLoudness.fromApiBody(body),
+        isTrial: isTrialResponse(body, requestedFreePart: primaryFreePart),
+        bitRate: _parseBitRate(body),
+      );
     }
 
     // 未拿到 URL，打印响应便于排查
-    final primaryCode = res.body?['error_code'];
+    final primaryCode = body?['error_code'];
     print(
-      '⚠️ 获取播放URL为空 (hash=$hash, freePart=$primaryFreePart)，响应: ${res.body}'.tr,
+      '⚠️ 获取播放URL为空 (hash=$hash, freePart=$primaryFreePart)，响应: $body'.tr,
     );
 
     // 回退到试听片段重试
     int? fallbackCode;
     if (primaryFreePart != 1) {
       res = await getMusicUrls(hash: hash, quality: quality, freePart: 1);
-      urls = res.body?['url'];
+      body = res.body;
+      urls = body?['url'];
       if (urls is List && urls.isNotEmpty) {
-        print('✅ 已回退到试听片段播放'.tr);
-        return (urls, Map<String, dynamic>.from(res.body ?? {}));
+        final trial = isTrialResponse(body, requestedFreePart: 1);
+        print(trial ? '✅ 已回退到试听片段播放'.tr : '✅ 已回退到免费完整版播放'.tr);
+        return _PlayUrlResult(
+          urls: urls,
+          loudness: SongLoudness.fromApiBody(body),
+          isTrial: trial,
+          bitRate: _parseBitRate(body),
+        );
       }
-      fallbackCode = res.body?['error_code'];
-      print('⚠️ 试听片段也为空，响应: ${res.body}'.tr);
+      fallbackCode = body?['error_code'];
+      print('⚠️ 试听片段也为空，响应: $body'.tr);
     }
 
     lastUrlError = _describeUrlError(primaryCode, fallbackCode);
-    return ([], null);
+    return const _PlayUrlResult(urls: []);
+  }
+
+  /// 判断接口返回的播放地址是否为试听片段
+  ///
+  /// - 请求 freePart=0 并拿到地址：一定是完整音频；
+  /// - 请求 freePart=1 时，免费歌曲仍会返回完整音频并带 `is_full_audio=1`；
+  /// - 付费歌曲的试听片段没有 `is_full_audio`，且 `hash_offset.end_ms`
+  ///   小于歌曲总时长（例如 60000ms < 324000ms）。
+  static bool isTrialResponse(
+    Map<String, dynamic>? body, {
+    required int requestedFreePart,
+  }) {
+    if (body == null) return false;
+    if (requestedFreePart != 1) return false;
+    if (body['is_full_audio'] == 1) return false;
+    final offset = body['hash_offset'];
+    if (offset is Map) {
+      final endMs = _toDouble(offset['end_ms']);
+      final timeLength = _toDouble(body['timeLength']);
+      if (endMs != null && endMs > 0 && timeLength != null && timeLength > 0) {
+        if (endMs < timeLength * 1000) return true;
+      }
+    }
+    // freePart=1 且没有完整音频标记：保守视为试听，避免把片段写入完整缓存
+    return true;
+  }
+
+  static int _parseBitRate(Map<String, dynamic>? body) {
+    final raw = body?['bitRate'];
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw) ?? 0;
+    return 0;
+  }
+
+  static double? _toDouble(Object? raw) {
+    if (raw is num) return raw.toDouble();
+    if (raw is String) return double.tryParse(raw);
+    return null;
+  }
+
+  /// 按接口返回的实际码率确定缓存音质，避免高音质请求被降级后仍按高音质入库
+  AudioQuality _resolveCacheQuality(_PlayUrlResult result) {
+    return AudioQuality.fromApiBitrate(result.bitRate) ?? preferredQuality.value;
   }
 
   /// 根据酷狗返回的错误码生成可读的失败原因
@@ -600,37 +661,49 @@ class AudioService extends GetxService {
       if (localUri != null) {
         // 缓存命中：直接使用本地文件
         audioUri = localUri;
-        // 用内存中已有的响度数据补齐（本地文件无响度信息）
-        final cachedLoudness = _loudnessByHash[song.hash];
-        if (cachedLoudness != null) {
-          _currentLoudnessGain = _computeLoudnessGain(cachedLoudness);
-          _applyEffectiveVolume();
+        // 从缓存记录补齐响度数据（缓存命中时也能应用「平衡音频响度」）
+        final cachedEntry = await _cacheService.getCachedEntry(
+          song.hash,
+          preferredQuality: preferredQuality.value,
+        );
+        final cachedLoudness = cachedEntry?.loudness;
+        if (cachedLoudness != null && cachedLoudness.hasData) {
+          _loudnessByHash[song.hash] = cachedLoudness;
+        } else {
+          _loudnessByHash.remove(song.hash);
         }
+        _applyLoudnessIfCurrent(song.hash);
         print('✅ 缓存命中: ${song.name} (${song.hash})'.tr);
       } else {
         // 缓存未命中：走网络URL（带试听回退）
-        final (urls, loudness) = await _fetchPlayUrls(song.hash);
-        if (urls.isEmpty) {
+        final result = await _fetchPlayUrls(song.hash);
+        if (result.urls.isEmpty) {
           throw Exception('No URL found for song: ${song.name}');
         }
-        audioUri = Uri.parse(urls[0]);
+        audioUri = Uri.parse(result.urls.first.toString());
 
-        // ===== 应用响度规格化数据 =====
-        if (loudness != null) {
+        // ===== 记录并应用响度规格化数据 =====
+        final loudness = result.loudness;
+        if (loudness != null && loudness.hasData) {
           _loudnessByHash[song.hash] = loudness;
-          _currentLoudnessGain = _computeLoudnessGain(loudness);
-          _applyEffectiveVolume();
+        } else {
+          _loudnessByHash.remove(song.hash);
         }
+        _applyLoudnessIfCurrent(song.hash);
 
-        // ===== 后台缓存下载（不阻塞播放；蝰蛇音效不落盘） =====
-        if (canUseLocalCache) {
+        // ===== 后台缓存下载（不阻塞播放；蝰蛇音效/试听片段不落盘） =====
+        if (canUseLocalCache && !result.isTrial) {
+          final cacheQuality = _resolveCacheQuality(result);
           _cacheService
               .cacheFromUrl(
                 hash: song.hash,
-                cdnUrl: urls[0],
-                quality: preferredQuality.value,
+                cdnUrl: result.urls.first.toString(),
+                quality: cacheQuality,
+                requestedQuality: preferredQuality.value,
                 songName: song.name,
                 author: song.author,
+                actualBitrate: result.bitRate,
+                loudness: loudness,
               )
               .then((path) {
                 if (path != null) {
@@ -641,6 +714,8 @@ class AudioService extends GetxService {
                 // 静默处理，不影响播放
                 print('⚠️ 后台缓存失败: $e'.tr);
               });
+        } else if (result.isTrial) {
+          print('⏭️ 试听片段不写入缓存: ${song.name}'.tr);
         }
       }
 
@@ -698,17 +773,25 @@ class AudioService extends GetxService {
 
       for (int i = startIndex; i < endIndex; i++) {
         final song = songList[i];
-        // 只缓存尚未有缓存的歌
-        if (!await _cacheService.hasCache(song.hash)) {
+        // 只缓存当前音质尚未缓存的歌
+        final cachedUri = await _cacheService.getLocalFileUri(
+          song.hash,
+          preferredQuality: preferredQuality.value,
+        );
+        if (cachedUri == null) {
           try {
-            final (urls, _) = await _fetchPlayUrls(song.hash);
-            if (urls.isNotEmpty) {
+            final result = await _fetchPlayUrls(song.hash);
+            // 试听片段不做缓存，避免后续播放误把片段当完整音频
+            if (result.urls.isNotEmpty && !result.isTrial) {
               await _cacheService.cacheFromUrl(
                 hash: song.hash,
-                cdnUrl: urls[0],
-                quality: preferredQuality.value,
+                cdnUrl: result.urls.first.toString(),
+                quality: _resolveCacheQuality(result),
+                requestedQuality: preferredQuality.value,
                 songName: song.name,
                 author: song.author,
+                actualBitrate: result.bitRate,
+                loudness: result.loudness,
               );
               print('💾 预缓存完成: ${song.name}'.tr);
             }
@@ -851,3 +934,24 @@ class AudioService extends GetxService {
 }
 
 enum AudioState { playing, paused, completed, error, loading }
+
+/// 一次播放地址请求的结果
+class _PlayUrlResult {
+  final List<dynamic> urls;
+
+  /// 接口返回的响度数据（用于「平衡音频响度」）
+  final SongLoudness? loudness;
+
+  /// 是否为试听片段（试听片段不写入本地缓存）
+  final bool isTrial;
+
+  /// 接口返回的实际码率（bps），用于判断实际音质
+  final int bitRate;
+
+  const _PlayUrlResult({
+    required this.urls,
+    this.loudness,
+    this.isTrial = false,
+    this.bitRate = 0,
+  });
+}

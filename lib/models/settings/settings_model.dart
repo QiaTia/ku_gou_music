@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// 设置项的可用平台（对应 Vue 版 settings.js 中的 available 字段）
-enum SettingAvailability { all, client, win32, darwin, web }
+enum SettingAvailability { all, client, desktop, win32, darwin, web }
 
 /// 设置项交互类型
 enum SettingItemType {
@@ -155,7 +155,8 @@ List<SettingSection> buildSettingSections() => [
               SettingOption('原生', 'native'),
               SettingOption('高级', 'custom'),
             ],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
           ),
         ],
       ),
@@ -212,7 +213,17 @@ List<SettingSection> buildSettingSections() => [
             selectionTitle: '音频输出设备(实验性)',
             emoji: '🔊 ',
             helpLink: 'https://music.moekoe.cn/guide/audio-output-device.html',
-          )
+          ),
+          SettingItem(
+            key: 'greetings',
+            label: '启动问候语',
+            icon: Icons.waving_hand_outlined,
+            type: SettingItemType.toggle,
+            defaultValue: 'off',
+            selectionTitle: '启动问候语',
+            emoji: '👋 ',
+            options: [_on, _off],
+          ),
         ],
       ),
       SettingSection(
@@ -227,7 +238,8 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '显示桌面歌词',
             options: [_on, _off],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '桌面歌词仅支持桌面端',
           ),
           SettingItem(
             key: 'desktopLyricsFont',
@@ -239,6 +251,8 @@ List<SettingSection> buildSettingSections() => [
             selectionTitle: '歌词字体设置',
             keepOpen: true,
             helpLink: 'https://music.moekoe.cn/guide/font-settings.html',
+            availability: SettingAvailability.desktop,
+            unavailableText: '桌面歌词仅支持桌面端',
           ),
           SettingItem(
             key: 'statusBarLyrics',
@@ -264,7 +278,8 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '小屏播放器（随启动打开）',
             options: [_on, _off],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '小屏播放器仅支持桌面端',
           ),
           SettingItem(
             key: 'lyricsTranslation',
@@ -274,8 +289,8 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'on',
             selectionTitle: '歌词翻译',
             options: [_on, _off],
-            showRefreshHint: true,
-            refreshHintText: '刷新后生效',
+            // 播放页监听设置实时切换翻译显示
+            showRefreshHint: false,
           ),
         ],
       ),
@@ -291,7 +306,8 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '禁用GPU加速(重启生效)',
             options: [_on, _off],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
             showRefreshHint: true,
             refreshHintText: '重启后生效',
           ),
@@ -302,10 +318,11 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '适配高DPI',
             options: [_on, _off],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
             keepOpen: true,
-            showRefreshHint: true,
-            refreshHintText: '重启后生效',
+            // 界面缩放实时生效
+            showRefreshHint: false,
           ),
           SettingItem(
             key: 'minimizeToTray',
@@ -315,7 +332,8 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'on',
             selectionTitle: '关闭时最小化到托盘',
             options: [_on, _off],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
           ),
           SettingItem(
             key: 'startMinimized',
@@ -325,6 +343,8 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '启动时最小化',
             options: [_on, _off],
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
           ),
           SettingItem(
             key: 'preventAppSuspension',
@@ -334,9 +354,10 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '阻止系统休眠',
             options: [_on, _off],
-            availability: SettingAvailability.client,
-            showRefreshHint: true,
-            refreshHintText: '重启后生效',
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
+            // 运行期实时生效
+            showRefreshHint: false,
           ),
           SettingItem(
             key: 'shortcuts',
@@ -344,7 +365,8 @@ List<SettingSection> buildSettingSections() => [
             icon: Icons.keyboard_outlined,
             type: SettingItemType.action,
             customText: '自定义快捷键',
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
           ),
           SettingItem(
             key: 'log',
@@ -357,7 +379,8 @@ List<SettingSection> buildSettingSections() => [
               SettingOption('打开目录', 'open-path'),
               SettingOption('导出日志', 'export-log'),
             ],
-            availability: SettingAvailability.client,
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
           ),
           SettingItem(
             key: 'backgroundThrottling',
@@ -367,9 +390,10 @@ List<SettingSection> buildSettingSections() => [
             defaultValue: 'off',
             selectionTitle: '禁用后台节流',
             options: [_on, _off],
-            availability: SettingAvailability.client,
-            showRefreshHint: true,
-            refreshHintText: '重启后生效',
+            availability: SettingAvailability.desktop,
+            unavailableText: '仅支持桌面端',
+            // 运行期实时生效
+            showRefreshHint: false,
           ),
         ],
       ),

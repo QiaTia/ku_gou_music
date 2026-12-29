@@ -1,4 +1,5 @@
 import 'audio_quality.dart';
+import 'song_loudness.dart';
 
 /// 缓存歌曲的元数据记录
 /// 存储在 SQLite 中，每条记录对应一个已缓存的音频文件
@@ -11,6 +12,9 @@ class CachedSong {
 
   /// 音质等级（缓存key = hash + quality，同一首歌可有多个音质的缓存）
   final AudioQuality quality;
+
+  /// 请求该缓存时使用的偏好音质（用于接口降级后仍能命中实际缓存）
+  final AudioQuality? requestedQuality;
 
   /// 本地文件路径（相对于缓存根目录）
   /// 例如: "ab/cdef1234567890_320.mp3"
@@ -43,10 +47,14 @@ class CachedSong {
   /// 原始CDN URL（可选，用于调试/验证）
   final String? sourceUrl;
 
+  /// 歌曲响度信息（用于缓存命中时继续应用「平衡音频响度」）
+  final SongLoudness? loudness;
+
   CachedSong({
     this.id,
     required this.hash,
     required this.quality,
+    this.requestedQuality,
     required this.relativePath,
     required this.fileSize,
     required this.actualBitrate,
@@ -57,6 +65,7 @@ class CachedSong {
     required this.cachedTime,
     required this.urlFetchTime,
     this.sourceUrl,
+    this.loudness,
   });
 
   /// 缓存唯一标识 = hash + quality
@@ -69,6 +78,11 @@ class CachedSong {
         quality:
             AudioQuality.fromApiValue(map['quality'] as String) ??
                 AudioQuality.standard,
+        requestedQuality: map['requested_quality'] == null
+            ? null
+            : AudioQuality.fromApiValue(
+                map['requested_quality'] as String,
+              ),
         relativePath: map['relative_path'] as String,
         fileSize: map['file_size'] as int,
         actualBitrate: map['actual_bitrate'] as int,
@@ -82,12 +96,18 @@ class CachedSong {
         urlFetchTime:
             DateTime.fromMillisecondsSinceEpoch(map['url_fetch_time'] as int),
         sourceUrl: map['source_url'] as String?,
+        loudness: SongLoudness.fromApiBody({
+          'volume': map['volume'],
+          'volume_peak': map['volume_peak'],
+          'volume_gain': map['volume_gain'],
+        }),
       );
 
   /// 转为数据库行
   Map<String, dynamic> toMap() => {
         'hash': hash,
         'quality': quality.apiValue,
+        'requested_quality': requestedQuality?.apiValue,
         'relative_path': relativePath,
         'file_size': fileSize,
         'actual_bitrate': actualBitrate,
@@ -98,6 +118,9 @@ class CachedSong {
         'cached_time': cachedTime.millisecondsSinceEpoch,
         'url_fetch_time': urlFetchTime.millisecondsSinceEpoch,
         'source_url': sourceUrl,
+        'volume': loudness?.volume,
+        'volume_peak': loudness?.peak,
+        'volume_gain': loudness?.gain,
       };
 
   /// 创建副本并修改指定字段
@@ -105,6 +128,7 @@ class CachedSong {
     int? id,
     String? hash,
     AudioQuality? quality,
+    AudioQuality? requestedQuality,
     String? relativePath,
     int? fileSize,
     int? actualBitrate,
@@ -115,11 +139,13 @@ class CachedSong {
     DateTime? cachedTime,
     DateTime? urlFetchTime,
     String? sourceUrl,
+    SongLoudness? loudness,
   }) =>
       CachedSong(
         id: id ?? this.id,
         hash: hash ?? this.hash,
         quality: quality ?? this.quality,
+        requestedQuality: requestedQuality ?? this.requestedQuality,
         relativePath: relativePath ?? this.relativePath,
         fileSize: fileSize ?? this.fileSize,
         actualBitrate: actualBitrate ?? this.actualBitrate,
@@ -130,5 +156,6 @@ class CachedSong {
         cachedTime: cachedTime ?? this.cachedTime,
         urlFetchTime: urlFetchTime ?? this.urlFetchTime,
         sourceUrl: sourceUrl ?? this.sourceUrl,
+        loudness: loudness ?? this.loudness,
       );
 }

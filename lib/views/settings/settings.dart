@@ -5,8 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/models/settings/settings_model.dart';
+import 'package:ku_gou_music/services/audio_output_service.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:ku_gou_music/services/app_log_service.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// 平台不可用的设置项统一给出原因提示并阻止修改。
@@ -440,6 +441,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 () {
                   _settings.values.length;
                   _settings.refreshHints.length;
+                  // 音频输出设备名称与切换能力异步加载完成后同步刷新卡片显示
+                  if (Get.isRegistered<AudioOutputService>()) {
+                    final audioOutput = Get.find<AudioOutputService>();
+                    audioOutput.devices.length;
+                    audioOutput.selectedDeviceId.value;
+                    audioOutput.switchingSupported.value;
+                  }
                   return Wrap(
                     spacing: gap,
                     runSpacing: gap,
@@ -514,7 +522,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _runLogAction(String action) async {
     if (action == 'open-path') {
       try {
-        final dir = await getApplicationSupportDirectory();
+        final dir = await AppLogService.logDirectory();
         if (Platform.isWindows) {
           await Process.start('explorer', [dir.path]);
         } else if (Platform.isMacOS) {
@@ -526,7 +534,21 @@ class _SettingsPageState extends State<SettingsPage> {
         Get.snackbar('提示'.tr, '打开目录失败: $e'.tr);
       }
     } else if (action == 'export-log') {
-      Get.snackbar('提示'.tr, '当前无运行日志可导出'.tr);
+      try {
+        final file = await AppLogService.exportLog();
+        if (file == null) {
+          Get.snackbar('提示'.tr, '当前无运行日志可导出'.tr);
+        } else {
+          Get.snackbar(
+            '导出成功'.tr,
+            '日志已脱敏并导出到:\n${file.path}',
+            duration: const Duration(seconds: 5),
+            snackPosition: SnackPosition.BOTTOM,
+          );
+        }
+      } catch (e) {
+        Get.snackbar('提示'.tr, '导出日志失败: $e'.tr);
+      }
     }
   }
 
@@ -865,8 +887,10 @@ class _SelectionDialogState extends State<_SelectionDialog> {
   String _testResult = '';
   bool _testSuccess = false;
 
-  // 音频输出设备模拟加载
+  // 音频输出设备
   bool _audioLoading = false;
+  List<AudioOutputDeviceInfo> _audioDevices = const [];
+  bool _audioSwitchingSupported = false;
 
   // DPI 滑杆
   late double _dpiScale;
@@ -885,11 +909,35 @@ class _SelectionDialogState extends State<_SelectionDialog> {
       _formController.text = settings.values['apiBaseUrl'] ?? '';
     }
     if (item.type == SettingItemType.audioOutput) {
-      _audioLoading = true;
-      Future.delayed(const Duration(milliseconds: 800), () {
-        if (mounted) setState(() => _audioLoading = false);
-      });
+      _loadAudioDevices();
     }
+  }
+
+  Future<void> _loadAudioDevices() async {
+    final service = Get.isRegistered<AudioOutputService>()
+        ? Get.find<AudioOutputService>()
+        : null;
+    if (service == null) {
+      if (mounted) {
+        setState(() {
+          _audioLoading = false;
+          _audioDevices = const [];
+          _audioSwitchingSupported = false;
+        });
+      }
+      return;
+    }
+    setState(() {
+      _audioLoading = true;
+      _audioSwitchingSupported = service.switchingSupported.value;
+    });
+    final list = await service.loadDevices();
+    if (!mounted) return;
+    setState(() {
+      _audioLoading = false;
+      _audioDevices = list;
+      _audioSwitchingSupported = service.switchingSupported.value;
+    });
   }
 
   @override
@@ -1120,23 +1168,104 @@ class _SelectionDialogState extends State<_SelectionDialog> {
   Widget _buildAudioList() {
     if (_audioLoading) {
       return Padding(
-        padding: EdgeInsets.all(12),
+        padding: const EdgeInsets.all(12),
         child: Text('正在获取设备列表...'.tr),
       );
     }
+    final selected = settings.values['audioOutputDevice'] ?? 'default';
+    final isSelectedDefault = selected.isEmpty || selected == 'default';
     return ListView(
       shrinkWrap: true,
       children: [
-        _optionTile(SettingOption('默认'.tr, 'default')),
-        Padding(
-          padding: EdgeInsets.all(12),
-          child: Text(
-            '未检测到其他音频输出设备'.tr,
-            style: TextStyle(color: Color(0xFF999999), fontSize: 13),
+        _audioOptionTile('默认'.tr, 'default', selected: isSelectedDefault),
+        ..._audioDevices.map(
+          (d) => _audioOptionTile(
+            d.isDefault ? '${d.name}（系统默认）'.tr : d.name,
+            d.id,
+            selected: !isSelectedDefault && selected == d.id,
           ),
         ),
+        if (_audioDevices.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              (_audioSwitchingSupported
+                      ? '未检测到其他音频输出设备'
+                      : '当前平台由系统自动选择输出设备')
+                  .tr,
+              style: const TextStyle(color: Color(0xFF999999), fontSize: 13),
+            ),
+          )
+        else if (!_audioSwitchingSupported)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              '当前平台由系统自动选择输出设备'.tr,
+              style: const TextStyle(color: Color(0xFF999999), fontSize: 13),
+            ),
+          ),
       ],
     );
+  }
+
+  Widget _audioOptionTile(
+    String label,
+    String id, {
+    required bool selected,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          hoverColor: primary.withValues(alpha: 0.08),
+          onTap: () => _selectAudioDevice(id),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(child: Text(label)),
+                if (selected)
+                  Icon(Icons.check_rounded, size: 18, color: primary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectAudioDevice(String id) async {
+    final service = Get.isRegistered<AudioOutputService>()
+        ? Get.find<AudioOutputService>()
+        : null;
+    if (id != 'default' &&
+        service != null &&
+        !service.switchingSupported.value) {
+      Get.snackbar(
+        '提示'.tr,
+        '当前平台不支持手动切换音频输出设备'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return;
+    }
+    if (service != null) {
+      final ok = await service.selectDevice(id);
+      if (!mounted) return;
+      if (!ok) {
+        Get.snackbar(
+          '提示'.tr,
+          '切换音频输出设备失败'.tr,
+          snackPosition: SnackPosition.BOTTOM,
+        );
+        return;
+      }
+    }
+    settings.setValue(item.key, id);
+    if (mounted) Navigator.of(context).pop();
   }
 
   // ---------- 高 DPI 滑杆 ----------
@@ -1160,7 +1289,7 @@ class _SelectionDialogState extends State<_SelectionDialog> {
               ),
               const SizedBox(width: 8),
               Text(
-                '调整后需重启'.tr,
+                '实时生效'.tr,
                 style: TextStyle(fontSize: 12, color: Color(0xFF666666)),
               ),
             ],

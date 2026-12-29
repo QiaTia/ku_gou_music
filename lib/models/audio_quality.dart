@@ -40,6 +40,18 @@ enum AudioQuality {
     return null;
   }
 
+  /// 从接口返回的 bitRate（单位 bps，如 128000 / 320000 / 999000）推断实际音质
+  static AudioQuality? fromApiBitrate(int bitrateBps) {
+    if (bitrateBps <= 0) return null;
+    // 兼容个别接口直接返回 kbps 的情况
+    final kbps = bitrateBps >= 1000 ? bitrateBps ~/ 1000 : bitrateBps;
+    if (kbps >= 1500) return AudioQuality.hires;
+    if (kbps >= 700) return AudioQuality.flac;
+    if (kbps >= 250) return AudioQuality.high;
+    if (kbps >= 100) return AudioQuality.standard;
+    return null;
+  }
+
   /// 判断当前用户是否可用此音质（根据 SongItemStruct 的 privilege/is_sq/is_hq）
   bool isAvailableFor({
     required int privilege,

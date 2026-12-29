@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:system_tray/system_tray.dart';
@@ -5,6 +7,9 @@ import 'package:window_manager/window_manager.dart';
 
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
+import 'package:ku_gou_music/services/tray_menu_service.dart';
+import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
+    show SongItemStruct;
 
 /// 桌面窗口与系统托盘服务：
 /// - Windows / macOS / Linux 统一隐藏原生标题栏；
@@ -30,9 +35,15 @@ class WindowService with WindowListener {
   final SystemTray _systemTray = SystemTray();
   bool _trayReady = false;
   Worker? _settingsWorker;
+  final List<Worker> _musicWorkers = [];
+  bool _customTrayMenu = false;
+  bool _refreshingTrayMenu = false;
 
   /// 是否最小化到托盘（点击关闭按钮时隐藏而非退出）
   bool _minimizeToTray = true;
+
+  /// Windows 启动时最小化需等待首帧显示后再执行
+  bool _startMinimizedPending = false;
 
   /// 托盘图标：Windows 使用多尺寸 ico，macOS / Linux 使用 png
   String get _trayIconPath => defaultTargetPlatform == TargetPlatform.windows
@@ -43,6 +54,7 @@ class WindowService with WindowListener {
   Future<void> init({
     required bool minimizeToTray,
     required bool customTrayMenu,
+    bool startMinimized = false,
   }) async {
     if (!isDesktop) return;
 
@@ -54,6 +66,7 @@ class WindowService with WindowListener {
     }
 
     _minimizeToTray = minimizeToTray;
+    _customTrayMenu = customTrayMenu;
     // 三端桌面统一拦截关闭事件，由 onWindowClose 决定隐藏到托盘还是退出
     await windowManager.setPreventClose(true);
 
@@ -62,10 +75,9 @@ class WindowService with WindowListener {
         titleBarStyle: TitleBarStyle.hidden,
         windowButtonVisibility: false,
       );
-      await windowManager.waitUntilReadyToShow(options, () async {
-        await windowManager.show();
-        await windowManager.focus();
-      });
+      await windowManager.waitUntilReadyToShow(options, () {});
+      await windowManager.show();
+      await windowManager.focus();
     } else {
       // macOS / Linux 窗口已由 Runner 显示，直接切换为隐藏标题栏。
       // macOS 显示系统原生红黄绿按钮（windowButtonVisibility: true），
@@ -79,20 +91,77 @@ class WindowService with WindowListener {
 
     await _setupTray(customTrayMenu: customTrayMenu);
 
+    // 启动时最小化：托盘可用时直接隐藏到托盘，否则最小化窗口
+    if (startMinimized) {
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        // Windows Runner 会在首帧后调用 Show()，需延迟到首帧显示后再最小化
+        _startMinimizedPending = true;
+      } else {
+        await _applyStartMinimized();
+      }
+    }
+
     // 托盘菜单样式 / 关闭行为变化时实时生效
     final settings = Get.find<SettingsController>();
     _settingsWorker?.dispose();
     _settingsWorker = ever(settings.values, (_) {
       final trayStyle = settings.values['customTrayMenu'] ?? 'native';
-      _setupTray(customTrayMenu: trayStyle == 'custom');
+      _customTrayMenu = trayStyle == 'custom';
+      unawaited(_setupTray(customTrayMenu: _customTrayMenu));
       _minimizeToTray = settings.values['minimizeToTray'] == 'on';
     });
   }
 
+  /// 绑定播放状态监听，实时刷新原生托盘菜单中的歌曲信息与播放/暂停文案。
+  /// 需在 runApp 后（MusicController 已注册）调用。
+  Future<void> attachPlaybackListeners() async {
+    if (!isDesktop) return;
+    if (!Get.isRegistered<MusicController>()) return;
+    final music = Get.find<MusicController>();
+    for (final worker in _musicWorkers) {
+      worker.dispose();
+    }
+    _musicWorkers
+      ..clear()
+      ..add(
+        ever(music.audioService.currentSong, (_) => unawaited(_refreshTrayMenu())),
+      )
+      ..add(
+        ever(music.audioService.audioState, (_) => unawaited(_refreshTrayMenu())),
+      );
+    await _refreshTrayMenu();
+  }
+
+  /// 首帧显示后应用「启动时最小化」（Windows 调用）
+  Future<void> applyStartMinimizedIfNeeded() async {
+    if (!_startMinimizedPending) return;
+    _startMinimizedPending = false;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await _applyStartMinimized();
+  }
+
+  Future<void> _applyStartMinimized() async {
+    try {
+      if (_trayReady) {
+        await windowManager.hide();
+      } else {
+        await windowManager.show();
+        await windowManager.minimize();
+      }
+    } catch (e) {
+      debugPrint('启动时最小化失败: $e');
+    }
+  }
+
   /// 释放监听与设置订阅（应用退出或测试清理时调用）
   Future<void> dispose() async {
+    _startMinimizedPending = false;
     _settingsWorker?.dispose();
     _settingsWorker = null;
+    for (final worker in _musicWorkers) {
+      worker.dispose();
+    }
+    _musicWorkers.clear();
     if (_windowListenerAdded) {
       windowManager.removeListener(this);
       _windowListenerAdded = false;
@@ -104,6 +173,7 @@ class WindowService with WindowListener {
   // ==================== 托盘 ====================
 
   Future<bool> _setupTray({required bool customTrayMenu}) async {
+    _customTrayMenu = customTrayMenu;
     try {
       if (!_trayReady) {
         final ok = await _systemTray.initSystemTray(
@@ -120,12 +190,17 @@ class WindowService with WindowListener {
             // 左键单击：唤起主界面
             _showMainWindow();
           } else if (eventName == 'rightMouseUp') {
-            _systemTray.popUpContextMenu();
+            if (_customTrayMenu && Get.isRegistered<TrayMenuService>()) {
+              unawaited(Get.find<TrayMenuService>().toggle());
+            } else {
+              _systemTray.popUpContextMenu();
+            }
           }
         });
         _trayReady = true;
       }
       await _systemTray.setContextMenu(_buildTrayMenu(customTrayMenu));
+      await _systemTray.setToolTip(_buildTrayTooltip());
       return _trayReady;
     } catch (e) {
       debugPrint('⚠️ 系统托盘初始化失败: $e');
@@ -133,45 +208,108 @@ class WindowService with WindowListener {
     }
   }
 
-  List<MenuItemBase> _buildTrayMenu(bool customTrayMenu) {
-    final items = <MenuItemBase>[
-      MenuItem(label: 'showMainWindow'.tr, onClicked: _showMainWindow),
-    ];
-    if (customTrayMenu) {
-      // 高级菜单：带播放控制（runApp 前 MusicController 未注册时点击不生效）
-      items.addAll([
-        MenuSeparator(),
-        MenuItem(
-          label: 'playPause'.tr,
-          onClicked: () async {
-            try {
-              await Get.find<MusicController>().togglePlayPause();
-            } catch (_) {}
-          },
-        ),
-        MenuItem(
-          label: 'previousTrack'.tr,
-          onClicked: () async {
-            try {
-              await Get.find<MusicController>().previousSong();
-            } catch (_) {}
-          },
-        ),
-        MenuItem(
-          label: 'nextTrack'.tr,
-          onClicked: () async {
-            try {
-              await Get.find<MusicController>().nextSong();
-            } catch (_) {}
-          },
-        ),
-      ]);
+  MusicController? get _musicController {
+    if (!Get.isRegistered<MusicController>()) return null;
+    try {
+      return Get.find<MusicController>();
+    } catch (_) {
+      return null;
     }
-    items.addAll([
+  }
+
+  SettingsController? get _settingsController {
+    if (!Get.isRegistered<SettingsController>()) return null;
+    try {
+      return Get.find<SettingsController>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  SongItemStruct? get _currentSong => _musicController?.currentSong;
+
+  bool get _isPlaying => _musicController?.isPlaying ?? false;
+
+  String _buildTrayTooltip() {
+    final song = _currentSong;
+    if (song == null || song.name.isEmpty) return '酷狗音乐'.tr;
+    final author = song.author.isEmpty ? '' : ' - ${song.author}';
+    return '${'正在播放'.tr}: ${song.name}$author';
+  }
+
+  Future<void> _refreshTrayMenu() async {
+    if (!_trayReady || _refreshingTrayMenu) return;
+    _refreshingTrayMenu = true;
+    try {
+      await _systemTray.setContextMenu(_buildTrayMenu(_customTrayMenu));
+      await _systemTray.setToolTip(_buildTrayTooltip());
+    } catch (e) {
+      debugPrint('刷新托盘菜单失败: $e');
+    } finally {
+      _refreshingTrayMenu = false;
+    }
+  }
+
+  Future<void> _withMusic(
+    Future<void> Function(MusicController music) action,
+  ) async {
+    final music = _musicController;
+    if (music == null) return;
+    try {
+      await action(music);
+    } catch (e) {
+      debugPrint('托盘菜单执行播放操作失败: $e');
+    }
+    await _refreshTrayMenu();
+  }
+
+  void _toggleSetting(String key) {
+    final settings = _settingsController;
+    if (settings == null) return;
+    final next = settings.values[key] == 'on' ? 'off' : 'on';
+    settings.setValue(key, next);
+    unawaited(_refreshTrayMenu());
+  }
+
+  List<MenuItemBase> _buildTrayMenu(bool customTrayMenu) {
+    final song = _currentSong;
+    final settings = _settingsController;
+    final desktopLyricsOn = settings?.values['desktopLyrics'] == 'on';
+    final miniPlayerOn = settings?.values['miniPlayer'] == 'on';
+    final nowPlaying = song == null || song.name.isEmpty
+        ? '未在播放'.tr
+        : '${'正在播放'.tr}: ${song.name}${song.author.isEmpty ? '' : ' - ${song.author}'}';
+    return <MenuItemBase>[
+      MenuItem(label: nowPlaying, enabled: false),
+      MenuSeparator(),
+      MenuItem(label: '显示/隐藏主窗口'.tr, onClicked: toggleMainWindow),
+      MenuSeparator(),
+      MenuItem(
+        label: 'previousTrack'.tr,
+        onClicked: () => _withMusic((music) => music.previousSong()),
+      ),
+      MenuItem(
+        label: _isPlaying ? '暂停'.tr : '播放'.tr,
+        onClicked: () => _withMusic((music) => music.togglePlayPause()),
+      ),
+      MenuItem(
+        label: 'nextTrack'.tr,
+        onClicked: () => _withMusic((music) => music.nextSong()),
+      ),
+      MenuSeparator(),
+      MenuItem(
+        label:
+            '${'桌面歌词'.tr}（${desktopLyricsOn ? '已开启'.tr : '已关闭'.tr}）',
+        onClicked: () => _toggleSetting('desktopLyrics'),
+      ),
+      MenuItem(
+        label:
+            '${'小屏播放器'.tr}（${miniPlayerOn ? '已开启'.tr : '已关闭'.tr}）',
+        onClicked: () => _toggleSetting('miniPlayer'),
+      ),
       MenuSeparator(),
       MenuItem(label: 'exitApp'.tr, onClicked: exitApp),
-    ]);
-    return items;
+    ];
   }
 
   Future<void> _showMainWindow() async {
@@ -183,6 +321,22 @@ class WindowService with WindowListener {
       await windowManager.focus();
     } catch (e) {
       debugPrint('显示主窗口失败: $e');
+    }
+  }
+
+  /// 显示/隐藏主窗口（全局快捷键使用）
+  Future<void> toggleMainWindow() async {
+    if (!isDesktop) return;
+    try {
+      final visible = await windowManager.isVisible();
+      final minimized = await windowManager.isMinimized();
+      if (visible && !minimized) {
+        await windowManager.hide();
+      } else {
+        await _showMainWindow();
+      }
+    } catch (_) {
+      await _showMainWindow();
     }
   }
 

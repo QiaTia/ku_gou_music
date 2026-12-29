@@ -64,9 +64,11 @@ dependencies:
   media_kit_libs_windows_video: ^1.0.11
   media_kit_native_event_loop: ^1.0.9
   window_manager: ^0.5.2
+  desktop_multi_window: ^0.3.1
   system_tray: ^0.1.1
   flutter_localizations:
     sdk: flutter
+  hotkey_manager: 0.2.3
 
 # 本地修复 fork：上游 3.4.2 在 Windows 上并发写缓存索引 JSON 触发 errno 5，
 # 修复点见 third_party/flutter_cache_manager/lib/src/storage/cache_info_repositories/json_cache_info_repository.dart
@@ -80,6 +82,9 @@ dependency_overrides:
     path: third_party/media_kit_video
   media_kit_native_event_loop:
     path: third_party/media_kit_native_event_loop
+  # 本地补丁：新增音频输出设备枚举与按播放器切换（MediaPlayer.AudioDevice）
+  just_audio_windows:
+    path: third_party/just_audio_windows
 
 dev_dependencies:
   flutter_test:

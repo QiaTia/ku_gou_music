@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import QuartzCore
+import desktop_multi_window
 
 class MainFlutterWindow: NSWindow {
   private var statusBarLyrics: StatusBarLyricsController?
@@ -12,6 +13,10 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    // 桌面歌词等子窗口各自拥有独立引擎，需要为新窗口注册全部插件
+    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
+      RegisterGeneratedPlugins(registry: controller)
+    }
 
     statusBarLyrics = StatusBarLyricsController(
       flutterViewController: flutterViewController,

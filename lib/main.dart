@@ -22,8 +22,19 @@ import 'widgets/desktop_title_bar.dart';
 import 'views/home/pc/layout/layout.dart';
 import 'store/user.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'services/app_log_service.dart';
+import 'services/audio_output_service.dart';
 import 'services/audio_service.dart';
+import 'services/desktop_lyrics_protocol.dart';
+import 'services/global_shortcut_service.dart';
+import 'services/mini_player_protocol.dart';
 import 'services/song_cache_service.dart';
+import 'services/system_settings_service.dart';
+import 'services/tray_menu_protocol.dart';
+import 'services/tray_menu_service.dart';
+import 'views/desktop_lyrics/desktop_lyrics_window.dart';
+import 'views/mini_player/mini_player_window.dart';
+import 'views/tray_menu/tray_menu_window.dart';
 
 class DesktopScrollBehavior extends MaterialScrollBehavior {
   @override
@@ -59,8 +70,38 @@ void _applyMobileSystemUi(SettingsController settings) {
   );
 }
 
-void main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 桌面歌词子窗口：独立 Flutter 引擎入口，只运行歌词窗口
+  if (args.isNotEmpty &&
+      args.first == 'multi_window' &&
+      args.length >= 3 &&
+      args[2] == DesktopLyricsProtocol.windowArguments) {
+    await runDesktopLyricsWindow();
+    return;
+  }
+
+  // 小屏播放器子窗口：独立 Flutter 引擎入口，只运行紧凑播放条
+  if (args.isNotEmpty &&
+      args.first == 'multi_window' &&
+      args.length >= 3 &&
+      args[2] == MiniPlayerProtocol.windowArguments) {
+    await runMiniPlayerWindow();
+    return;
+  }
+
+  // 高级托盘菜单子窗口：独立 Flutter 引擎入口，只运行托盘弹出菜单
+  if (args.isNotEmpty &&
+      args.first == 'multi_window' &&
+      args.length >= 3 &&
+      args[2] == TrayMenuProtocol.windowArguments) {
+    await runTrayMenuWindow();
+    return;
+  }
+
+  // 运行日志：接管 debugPrint / FlutterError，供设置页打开目录与脱敏导出
+  await AppLogService.init();
 
   // video_player 官方插件不支持 Windows 桌面，仅 Windows 接入 media_kit 后端
   // Android / iOS / macOS 使用 video_player 官方实现（无需 libmpv.so，
@@ -102,6 +143,8 @@ void main() async {
         (settingsBox.read<String>('minimizeToTray') ?? 'on') == 'on',
     customTrayMenu:
         (settingsBox.read<String>('customTrayMenu') ?? 'native') == 'custom',
+    startMinimized:
+        (settingsBox.read<String>('startMinimized') ?? 'off') == 'on',
   );
 
   // 初始化歌曲缓存服务（必须在 runApp 之前，AudioService 依赖它）
@@ -120,6 +163,26 @@ void main() async {
         });
   }
   runApp(MyApp(appLocale: appLocale));
+
+  // 引擎启动后插件才完成注册，首帧后再初始化音频输出设备与系统服务
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(WindowService.instance.applyStartMinimizedIfNeeded());
+    if (!Get.isRegistered<AudioOutputService>()) {
+      Get.put(AudioOutputService());
+    }
+    if (WindowService.isDesktop) {
+      if (!Get.isRegistered<SystemSettingsService>()) {
+        Get.put(SystemSettingsService());
+      }
+      if (!Get.isRegistered<GlobalShortcutService>()) {
+        Get.put(GlobalShortcutService());
+      }
+      if (!Get.isRegistered<TrayMenuService>()) {
+        Get.put(TrayMenuService());
+      }
+      unawaited(WindowService.instance.attachPlaybackListeners());
+    }
+  });
 }
 
 class MyApp extends StatelessWidget {
@@ -149,6 +212,8 @@ class MyApp extends StatelessWidget {
           settings.values['theme'];
           settings.values['themeColor'];
           settings.values['font'];
+          settings.values['highDpi'];
+          settings.values['dpiScale'];
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _applyMobileSystemUi(settings);
           });
@@ -175,7 +240,43 @@ class MyApp extends StatelessWidget {
             builder: (context, child) {
               final content = child ?? const SizedBox.shrink();
               if (!WindowService.isDesktop) return content;
-              return DesktopWindowFrame(child: content);
+              Widget wrapped = DesktopWindowFrame(child: content);
+              // 适配高 DPI：按设置中的缩放系数对整个界面做实时缩放
+              final highDpi = settings.values['highDpi'] == 'on';
+              final rawScale = double.tryParse(
+                settings.values['dpiScale']?.toString() ?? '',
+              );
+              final scale = highDpi
+                  ? (rawScale ?? 1.0).clamp(0.5, 2.0).toDouble()
+                  : 1.0;
+              if (scale != 1.0) {
+                final mq = MediaQuery.of(context);
+                final scaledSize = Size(
+                  mq.size.width / scale,
+                  mq.size.height / scale,
+                );
+                wrapped = ClipRect(
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Transform.scale(
+                      scale: scale,
+                      alignment: Alignment.topLeft,
+                      child: SizedBox(
+                        width: scaledSize.width,
+                        height: scaledSize.height,
+                        child: MediaQuery(
+                          data: mq.copyWith(
+                            size: scaledSize,
+                            devicePixelRatio: mq.devicePixelRatio * scale,
+                          ),
+                          child: wrapped,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return wrapped;
             },
             // 在 MaterialApp 内读取 MediaQuery，窗口缩放/旋转时可正确重建壳层
             home: Builder(

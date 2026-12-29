@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:ku_gou_music/models/settings/settings_model.dart';
+import 'package:ku_gou_music/services/audio_output_service.dart';
 import 'package:ku_gou_music/store/user.dart';
 
 /// 设置控制器：负责设置值的持久化、主题联动与网络测试
@@ -183,6 +184,15 @@ class SettingsController extends GetxController {
   String displayTextOf(SettingItem item) {
     final value = values[item.key] ?? '';
     if (item.customText != null) return item.customText!;
+    if (item.type == SettingItemType.audioOutput) {
+      if (value.isEmpty || value == 'default') return '默认'.tr;
+      final service = Get.isRegistered<AudioOutputService>()
+          ? Get.find<AudioOutputService>()
+          : null;
+      final name = service?.deviceNameOf(value);
+      if (name != null && name.isNotEmpty) return name;
+      return item.defaultDisplayText ?? value;
+    }
     if (item.type == SettingItemType.font) {
       if (value.isEmpty) return '默认字体'.tr;
       return fontOptions
@@ -207,6 +217,8 @@ class SettingsController extends GetxController {
         return true;
       case SettingAvailability.client:
         return true; // 本应用即客户端
+      case SettingAvailability.desktop:
+        return Platform.isWindows || Platform.isMacOS || Platform.isLinux;
       case SettingAvailability.win32:
         return Platform.isWindows;
       case SettingAvailability.darwin:

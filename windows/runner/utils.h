@@ -16,4 +16,7 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string);
 // encoded in UTF-8. Returns an empty std::vector<std::string> on failure.
 std::vector<std::string> GetCommandLineArguments();
 
+// 读取用户文档目录下 app_settings.gs，判断指定开关设置是否为 "on"。
+bool IsAppSettingEnabled(const std::string& key);
+
 #endif  // RUNNER_UTILS_H_
