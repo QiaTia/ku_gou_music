@@ -52,6 +52,34 @@ void main() {
     });
   });
 
+  group('AudioService.qualityFallbackChain', () {
+    test('从所选音质逐级降级到标准音质', () {
+      expect(AudioService.qualityFallbackChain('128'), ['128']);
+      expect(AudioService.qualityFallbackChain('320'), ['320', '128']);
+      expect(AudioService.qualityFallbackChain('flac'), ['flac', '320', '128']);
+      expect(
+        AudioService.qualityFallbackChain('high'),
+        ['high', 'flac', '320', '128'],
+      );
+      expect(
+        AudioService.qualityFallbackChain('viper_atmos'),
+        ['viper_atmos', 'high', 'flac', '320', '128'],
+      );
+      expect(AudioService.qualityFallbackChain('unknown'), ['128']);
+    });
+
+    test('试听回退只尝试所选音质与标准音质，限制请求数', () {
+      expect(AudioService.trialFallbackChain('128'), ['128']);
+      expect(AudioService.trialFallbackChain('320'), ['320', '128']);
+      expect(AudioService.trialFallbackChain('high'), ['high', '128']);
+      expect(
+        AudioService.trialFallbackChain('viper_tape'),
+        ['viper_tape', '128'],
+      );
+      expect(AudioService.trialFallbackChain('unknown'), ['128']);
+    });
+  });
+
   group('AudioQuality.fromApiBitrate', () {
     test('按接口 bitRate（bps）推断实际音质', () {
       expect(AudioQuality.fromApiBitrate(128000), AudioQuality.standard);

@@ -18,6 +18,8 @@ class TrayMenuProtocol {
   static const String actionNext = 'next';
   static const String actionToggleShow = 'toggleShow';
   static const String actionToggleDesktopLyrics = 'toggleDesktopLyrics';
+  static const String actionToggleDesktopLyricsLock =
+      'toggleDesktopLyricsLock';
   static const String actionToggleMiniPlayer = 'toggleMiniPlayer';
   static const String actionQuit = 'quit';
   static const String actionHide = 'hideMenu';

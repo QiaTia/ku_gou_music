@@ -1,11 +1,79 @@
 #include "flutter_window.h"
 
+#include <memory>
 #include <optional>
 #include <variant>
 
 #include "desktop_multi_window/desktop_multi_window_plugin.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
+
+namespace {
+
+void RegisterWindowEffectsChannel(flutter::FlutterViewController* controller) {
+  HWND view_hwnd = controller->view()->GetNativeWindow();
+  HWND top_hwnd = ::GetAncestor(view_hwnd, GA_ROOT);
+  if (!top_hwnd) {
+    top_hwnd = view_hwnd;
+  }
+  // 方法处理器由子窗口引擎的 messenger 持有，随引擎销毁自动释放；
+  // 通道对象本身无需额外保存，避免子窗口反复创建时累积泄漏。
+  flutter::MethodChannel<flutter::EncodableValue> channel(
+      controller->engine()->messenger(), "ku_gou_music/window_effects",
+      &flutter::StandardMethodCodec::GetInstance());
+  channel.SetMethodCallHandler(
+      [top_hwnd](const flutter::MethodCall<flutter::EncodableValue>& call,
+                 std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                     result) {
+        if (call.method_name() == "setColorKeyTransparent") {
+          bool enabled = false;
+          if (call.arguments() &&
+              std::holds_alternative<bool>(*call.arguments())) {
+            enabled = std::get<bool>(*call.arguments());
+          }
+          LONG_PTR ex_style = ::GetWindowLongPtr(top_hwnd, GWL_EXSTYLE);
+          if (enabled) {
+            ::SetWindowLongPtr(top_hwnd, GWL_EXSTYLE,
+                               ex_style | WS_EX_LAYERED);
+            ::SetLayeredWindowAttributes(top_hwnd, RGB(0, 0, 0), 255,
+                                         LWA_COLORKEY);
+          } else {
+            ::SetWindowLongPtr(top_hwnd, GWL_EXSTYLE,
+                               ex_style & ~WS_EX_LAYERED);
+          }
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setClickThrough") {
+          bool ignore = false;
+          if (call.arguments() &&
+              std::holds_alternative<bool>(*call.arguments())) {
+            ignore = std::get<bool>(*call.arguments());
+          }
+          LONG_PTR ex_style = ::GetWindowLongPtr(top_hwnd, GWL_EXSTYLE);
+          if (ignore) {
+            ex_style |= (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+          } else {
+            ex_style &= ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+          }
+          ::SetWindowLongPtr(top_hwnd, GWL_EXSTYLE, ex_style);
+          ::SetWindowPos(top_hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                             SWP_NOACTIVATE | SWP_FRAMECHANGED);
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "isCursorOverWindow") {
+          POINT cursor;
+          RECT rect;
+          bool over = false;
+          if (::GetCursorPos(&cursor) && ::GetWindowRect(top_hwnd, &rect)) {
+            over = ::PtInRect(&rect, cursor) != FALSE;
+          }
+          result->Success(flutter::EncodableValue(over));
+        } else {
+          result->NotImplemented();
+        }
+      });
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -58,6 +126,7 @@ bool FlutterWindow::OnCreate() {
         reinterpret_cast<flutter::FlutterViewController*>(controller);
     auto* registry = flutter_view_controller->engine();
     RegisterPlugins(registry);
+    RegisterWindowEffectsChannel(flutter_view_controller);
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

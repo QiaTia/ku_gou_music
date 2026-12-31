@@ -35,7 +35,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sections = _settings.sections;
+    // 隐藏当前平台没有任何可见设置项的分组（如移动端的「系统」分组）
+    final sections = _settings.sections
+        .where((section) => section.items.any(_settings.isItemVisible))
+        .toList();
+    final activeTab =
+        sections.isEmpty ? 0 : _activeTab.clamp(0, sections.length - 1);
     // 与 login_page 一致的移动端断点：窄屏时左侧栏改为顶部分组 Tab
     final isMobile = MediaQuery.sizeOf(context).width < 600;
     final theme = Theme.of(context);
@@ -56,14 +61,14 @@ class _SettingsPageState extends State<SettingsPage> {
               child: isMobile
                   ? Column(
                       children: [
-                        _buildTopTabs(sections),
-                        Expanded(child: _buildContent(sections)),
+                        _buildTopTabs(sections, activeTab),
+                        Expanded(child: _buildContent(sections, activeTab)),
                       ],
                     )
                   : Row(
                       children: [
-                        _buildSidebar(sections),
-                        Expanded(child: _buildContent(sections)),
+                        _buildSidebar(sections, activeTab),
+                        Expanded(child: _buildContent(sections, activeTab)),
                       ],
                     ),
             ),
@@ -178,7 +183,7 @@ class _SettingsPageState extends State<SettingsPage> {
   // ==================== 移动端顶部分组 Tab ====================
 
   /// 窄屏下替代左侧栏：分组以图标+文字芯片横向滑动切换（样式对齐左侧栏激活态）
-  Widget _buildTopTabs(List<SettingSection> sections) {
+  Widget _buildTopTabs(List<SettingSection> sections, int activeTab) {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final onSurface = theme.colorScheme.onSurface;
@@ -199,7 +204,7 @@ class _SettingsPageState extends State<SettingsPage> {
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final section = sections[index];
-          final active = _activeTab == index;
+          final active = activeTab == index;
           return GestureDetector(
             onTap: () => setState(() => _activeTab = index),
             child: AnimatedContainer(
@@ -243,7 +248,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   // ==================== 左侧分组栏 ====================
 
-  Widget _buildSidebar(List<SettingSection> sections) {
+  Widget _buildSidebar(List<SettingSection> sections, int activeTab) {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final onSurface = theme.colorScheme.onSurface;
@@ -267,7 +272,7 @@ class _SettingsPageState extends State<SettingsPage> {
               itemCount: sections.length,
               itemBuilder: (context, index) {
                 final section = sections[index];
-                final active = _activeTab == index;
+                final active = activeTab == index;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Material(
@@ -385,8 +390,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   // ==================== 右侧内容区 ====================
 
-  Widget _buildContent(List<SettingSection> sections) {
-    final section = sections[_activeTab];
+  Widget _buildContent(List<SettingSection> sections, int activeTab) {
+    final section = sections[activeTab];
     final primary = Theme.of(context).colorScheme.primary;
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final visibleItems = section.items
@@ -397,7 +402,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 260),
       child: ListView(
-        key: ValueKey(_activeTab),
+        key: ValueKey(activeTab),
         padding: EdgeInsets.fromLTRB(
           isMobile ? 16 : 28,
           isMobile ? 18 : 24,

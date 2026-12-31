@@ -40,7 +40,7 @@ class TrayMenuWindow extends StatefulWidget {
 }
 
 class _TrayMenuWindowState extends State<TrayMenuWindow> with WindowListener {
-  static const Size _windowSize = Size(304, 376);
+  static const Size _windowSize = Size(304, 414);
 
   final WindowMethodChannel _channel = const WindowMethodChannel(
     TrayMenuProtocol.channelName,
@@ -58,6 +58,7 @@ class _TrayMenuWindowState extends State<TrayMenuWindow> with WindowListener {
   bool _isDark = true;
   String _fontFamily = '';
   bool _desktopLyricsEnabled = false;
+  bool _desktopLyricsLocked = false;
   bool _miniPlayerEnabled = false;
   Map<String, String> _labels = const {
     'noSong': '未在播放',
@@ -68,6 +69,7 @@ class _TrayMenuWindowState extends State<TrayMenuWindow> with WindowListener {
     'pause': '暂停',
     'next': '下一首',
     'desktopLyrics': '桌面歌词',
+    'desktopLyricsLock': '锁定桌面歌词位置',
     'miniPlayer': '小屏播放器',
     'quit': '退出',
     'playing': '正在播放',
@@ -191,6 +193,7 @@ class _TrayMenuWindowState extends State<TrayMenuWindow> with WindowListener {
       _isDark = map['isDark'] != false;
       _fontFamily = map['fontFamily']?.toString() ?? '';
       _desktopLyricsEnabled = map['desktopLyricsEnabled'] == true;
+      _desktopLyricsLocked = map['desktopLyricsLocked'] == true;
       _miniPlayerEnabled = map['miniPlayerEnabled'] == true;
       if (labelsRaw is Map) {
         _labels = labelsRaw.map(
@@ -465,6 +468,17 @@ class _TrayMenuWindowState extends State<TrayMenuWindow> with WindowListener {
                       trailing: _checkMark(_desktopLyricsEnabled),
                       onTap: () => _sendAction(
                         TrayMenuProtocol.actionToggleDesktopLyrics,
+                      ),
+                    ),
+                    _menuItem(
+                      icon: Icons.lock_outline_rounded,
+                      label: _labels['desktopLyricsLock'] ?? '',
+                      textColor: textColor,
+                      subTextColor: subTextColor,
+                      hoverColor: hoverColor,
+                      trailing: _checkMark(_desktopLyricsLocked),
+                      onTap: () => _sendAction(
+                        TrayMenuProtocol.actionToggleDesktopLyricsLock,
                       ),
                     ),
                     _menuItem(

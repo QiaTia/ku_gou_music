@@ -260,6 +260,36 @@ void main() {
       );
     });
 
+    testWidgets('锁定位置状态实时同步，并支持子窗口切换锁定', (tester) async {
+      final service = DesktopLyricsService(
+        supported: true,
+        lyricLoader: (song) async => '[00:00.00]歌词',
+      );
+      Get.put(service);
+      settings.values['desktopLyrics'] = 'on';
+      await _pumpMicrotasks(tester);
+      await sendFromChild(tester, DesktopLyricsProtocol.ready);
+
+      Map<String, dynamic> lastLyricsPayload() {
+        final call = invokedOnLyricsChannel().lastWhere(
+          (args) => args['method'] == DesktopLyricsProtocol.updateLyrics,
+        );
+        return Map<String, dynamic>.from(call['arguments'] as Map);
+      }
+
+      expect(lastLyricsPayload()['locked'], isFalse);
+
+      settings.values['desktopLyricsLocked'] = 'on';
+      await _pumpMicrotasks(tester);
+      expect(lastLyricsPayload()['locked'], isTrue);
+
+      channelCalls.clear();
+      service.handleAction(DesktopLyricsProtocol.actionToggleLock);
+      await _pumpMicrotasks(tester);
+      expect(settings.values['desktopLyricsLocked'], 'off');
+      expect(lastLyricsPayload()['locked'], isFalse);
+    });
+
     testWidgets('快速切歌丢弃旧歌词结果，无歌词时同步空列表', (tester) async {
       final gate = Completer<String?>();
       final service = DesktopLyricsService(

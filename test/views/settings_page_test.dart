@@ -473,6 +473,44 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('移动端隐藏没有任何可见设置项的分组 Tab', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Get.delete<SettingsController>(force: true);
+    Get.put<SettingsController>(_MobileSettingsController());
+
+    await tester.pumpWidget(
+      const GetMaterialApp(locale: Locale('zh', 'CN'), home: SettingsPage()),
+    );
+    await _pumpFrames(tester, 8);
+
+    expect(find.text('系统'), findsNothing);
+    expect(find.text('界面'), findsWidgets);
+    expect(find.text('声音'), findsWidgets);
+    expect(find.text('歌词'), findsWidgets);
+
+    await tester.tap(find.text('歌词').first);
+    await _pumpFrames(tester, 8);
+    expect(find.text('歌词翻译'), findsOneWidget);
+    // 等待启动问候语延迟定时器完成，避免测试结束时仍有挂起定时器
+    await tester.pump(const Duration(milliseconds: 1600));
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _MobileSettingsController extends SettingsController {
+  @override
+  bool isItemVisible(SettingItem item) {
+    if (item.availability == SettingAvailability.desktop ||
+        item.availability == SettingAvailability.darwin) {
+      return false;
+    }
+    return super.isItemVisible(item);
+  }
 }
 
 class _CounterTab extends StatefulWidget {

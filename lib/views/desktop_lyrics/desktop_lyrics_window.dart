@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'dart:io';
+
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -57,6 +59,10 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
     mode: ChannelMode.bidirectional,
   );
 
+  static const MethodChannel _windowEffects = MethodChannel(
+    'ku_gou_music/window_effects',
+  );
+
   final GetStorage _storage = GetStorage(_boundsBoxName);
 
   List<_LyricLine> _lines = const [];
@@ -70,8 +76,12 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
   int _durationMs = 0;
   bool _isPlaying = false;
   bool _hovered = false;
+  bool _dragging = false;
+  bool _locked = false;
   bool _registered = false;
   bool _closingFromMain = false;
+  Timer? _hoverPollTimer;
+  bool _pollingHover = false;
 
   @override
   void initState() {
@@ -113,7 +123,8 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
     final options = WindowOptions(
       size: size,
       minimumSize: const Size(360, 96),
-      backgroundColor: Colors.transparent,
+      // Windows 子窗口无法直接靠窗口背景色实现透明，改用原生颜色键透明
+      backgroundColor: Platform.isWindows ? null : Colors.transparent,
       skipTaskbar: true,
       alwaysOnTop: true,
       titleBarStyle: TitleBarStyle.hidden,
@@ -122,11 +133,15 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
 
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.setAsFrameless();
-      await windowManager.setBackgroundColor(Colors.transparent);
+      if (Platform.isWindows) {
+        await _setColorKeyTransparent(true);
+      } else {
+        await windowManager.setBackgroundColor(Colors.transparent);
+      }
       await windowManager.setAlwaysOnTop(true);
       await windowManager.setSkipTaskbar(true);
       await windowManager.setHasShadow(false);
-      await windowManager.setResizable(true);
+      await windowManager.setResizable(!_locked);
       if (saved is Map && saved['x'] is num && saved['y'] is num) {
         await windowManager.setBounds(
           Rect.fromLTWH(
@@ -141,7 +156,70 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
         await windowManager.setAlignment(const Alignment(0, 0.82));
       }
       await windowManager.show();
+      _startHoverPolling();
     });
+  }
+
+  void _startHoverPolling() {
+    if (!Platform.isWindows) return;
+    _hoverPollTimer?.cancel();
+    _hoverPollTimer = Timer.periodic(
+      const Duration(milliseconds: 120),
+      (_) async {
+        if (!mounted || _closingFromMain || _pollingHover) return;
+        _pollingHover = true;
+        try {
+          final over =
+              await _windowEffects.invokeMethod<bool>('isCursorOverWindow') ??
+              false;
+          if (!mounted) return;
+          if (_locked || _dragging) return;
+          if (over != _hovered) {
+            setState(() => _hovered = over);
+          }
+        } catch (_) {
+        } finally {
+          _pollingHover = false;
+        }
+      },
+    );
+  }
+
+  Future<void> _setColorKeyTransparent(bool enabled) async {
+    if (!Platform.isWindows) return;
+    try {
+      await _windowEffects.invokeMethod('setColorKeyTransparent', enabled);
+    } catch (_) {}
+  }
+
+  Future<void> _setClickThrough(bool ignore) async {
+    try {
+      if (Platform.isWindows) {
+        await _windowEffects.invokeMethod('setClickThrough', ignore);
+      } else {
+        await windowManager.setIgnoreMouseEvents(ignore);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _applyLockState(bool locked) async {
+    await _setClickThrough(locked);
+    try {
+      await windowManager.setResizable(!locked);
+    } catch (_) {}
+  }
+
+  Future<void> _startWindowDrag() async {
+    try {
+      await windowManager.startDragging();
+    } catch (_) {
+    } finally {
+      if (mounted) {
+        if (_dragging) setState(() => _dragging = false);
+      } else {
+        _dragging = false;
+      }
+    }
   }
 
   Future<void> _registerChannelWithRetry() async {
@@ -204,6 +282,8 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
       }
     }
     final accent = map['accentColor'];
+    final locked = map['locked'] == true;
+    final lockChanged = locked != _locked;
     if (!mounted) return;
     setState(() {
       _songName = map['songName']?.toString() ?? '';
@@ -215,7 +295,15 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
       if (noSong != null && noSong.isNotEmpty) _noSongText = noSong;
       final noLyric = map['noLyricText']?.toString();
       if (noLyric != null && noLyric.isNotEmpty) _noLyricText = noLyric;
+      _locked = locked;
+      if (locked) {
+        _hovered = false;
+        _dragging = false;
+      }
     });
+    if (lockChanged) {
+      unawaited(_applyLockState(locked));
+    }
   }
 
   void _applyProgress(dynamic arguments) {
@@ -316,6 +404,7 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
 
   @override
   void dispose() {
+    _hoverPollTimer?.cancel();
     windowManager.removeListener(this);
     if (_registered) {
       unawaited(_channel.setMethodCallHandler(null));
@@ -346,62 +435,95 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
       }
     }
 
+    final showChrome = _hovered && !_locked;
+    final contentOpacity = showChrome || _dragging
+        ? 1.0
+        : (_locked ? 0.85 : 0.72);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onEnter: (_) {
+          if (Platform.isWindows || _locked) return;
+          setState(() => _hovered = true);
+        },
+        onExit: (_) {
+          if (Platform.isWindows) return;
+          setState(() {
+            _hovered = false;
+            _dragging = false;
+          });
+        },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onPanStart: (_) => windowManager.startDragging(),
-          child: Container(
+          onPanStart: _locked
+              ? null
+              : (_) {
+                  setState(() => _dragging = true);
+                  unawaited(_startWindowDrag());
+                },
+          onPanEnd: _locked
+              ? null
+              : (_) {
+                  if (_dragging) setState(() => _dragging = false);
+                },
+          onPanCancel: _locked
+              ? null
+              : () {
+                  if (_dragging) setState(() => _dragging = false);
+                },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
             decoration: BoxDecoration(
-              color: _hovered ? const Color(0x33000000) : Colors.transparent,
+              color: showChrome ? const Color(0xCC1E1E28) : Colors.transparent,
               borderRadius: BorderRadius.circular(20),
-              border: _hovered
-                  ? Border.all(color: Colors.white.withValues(alpha: 0.08))
+              border: showChrome
+                  ? Border.all(color: Colors.white.withValues(alpha: 0.12))
                   : null,
             ),
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final compact = constraints.maxWidth < 620;
-                final currentSize = compact ? 26.0 : 34.0;
-                final nextSize = compact ? 16.0 : 20.0;
-                return Stack(
-                  children: [
-                    Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildCurrentLine(
-                            currentText,
-                            progress,
-                            currentSize,
-                            dimmed: _lines.isEmpty && _songLabel.isEmpty,
-                          ),
-                          if (currentTranslation.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            _buildTranslationLine(
-                              currentTranslation,
-                              compact ? 14 : 18,
+            child: AnimatedOpacity(
+              opacity: contentOpacity,
+              duration: const Duration(milliseconds: 180),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 620;
+                  final currentSize = compact ? 26.0 : 34.0;
+                  final nextSize = compact ? 16.0 : 20.0;
+                  return Stack(
+                    children: [
+                      Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildCurrentLine(
+                              currentText,
+                              progress,
+                              currentSize,
+                              dimmed: _lines.isEmpty && _songLabel.isEmpty,
                             ),
+                            if (currentTranslation.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              _buildTranslationLine(
+                                currentTranslation,
+                                compact ? 14 : 18,
+                              ),
+                            ],
+                            if (nextText.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              _buildNextLine(nextText, nextSize),
+                            ],
                           ],
-                          if (nextText.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            _buildNextLine(nextText, nextSize),
-                          ],
-                        ],
+                        ),
                       ),
-                    ),
-                    Positioned(
-                      top: 0,
-                      right: 0,
-                      child: _buildControls(),
-                    ),
-                  ],
-                );
-              },
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: _buildControls(showChrome),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -501,16 +623,16 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
     );
   }
 
-  Widget _buildControls() {
+  Widget _buildControls(bool visible) {
     return AnimatedOpacity(
-      opacity: _hovered ? 1 : 0,
+      opacity: visible ? 1 : 0,
       duration: const Duration(milliseconds: 180),
       child: IgnorePointer(
-        ignoring: !_hovered,
+        ignoring: !visible,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: const Color(0x99000000),
+            color: const Color(0xE61E1E28),
             borderRadius: BorderRadius.circular(22),
           ),
           child: Row(
@@ -527,6 +649,10 @@ class _DesktopLyricsWindowState extends State<DesktopLyricsWindow>
               _controlButton(
                 Icons.skip_next_rounded,
                 DesktopLyricsProtocol.actionNext,
+              ),
+              _controlButton(
+                Icons.lock_rounded,
+                DesktopLyricsProtocol.actionToggleLock,
               ),
               _controlButton(
                 Icons.close_rounded,

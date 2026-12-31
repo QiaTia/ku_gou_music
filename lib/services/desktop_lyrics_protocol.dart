@@ -17,6 +17,7 @@ class DesktopLyricsProtocol {
   static const String actionPrevious = 'previous';
   static const String actionPlayPause = 'playPause';
   static const String actionNext = 'next';
+  static const String actionToggleLock = 'toggleLock';
   static const String actionClose = 'close';
 
   /// 主窗口 -> 子窗口：歌词/设置与播放进度

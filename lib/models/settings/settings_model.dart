@@ -242,6 +242,18 @@ List<SettingSection> buildSettingSections() => [
             unavailableText: '桌面歌词仅支持桌面端',
           ),
           SettingItem(
+            key: 'desktopLyricsLocked',
+            label: '锁定桌面歌词位置',
+            icon: Icons.lock_outline_rounded,
+            type: SettingItemType.toggle,
+            defaultValue: 'off',
+            selectionTitle: '锁定桌面歌词位置',
+            options: [_on, _off],
+            availability: SettingAvailability.desktop,
+            unavailableText: '桌面歌词仅支持桌面端',
+            showRefreshHint: false,
+          ),
+          SettingItem(
             key: 'desktopLyricsFont',
             label: '歌词字体设置',
             icon: Icons.font_download_outlined,

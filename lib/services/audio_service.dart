@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:ku_gou_music/api/request/request.dart';
 import 'package:ku_gou_music/api/song/song.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/store/user.dart';
@@ -497,59 +498,131 @@ class AudioService extends GetxService {
     await player.stop();
   }
 
-  /// 获取歌曲播放URL，带试听回退：
-  /// 先用当前账号权限请求完整版，若返回空 URL（如 VIP 歌曲无权限），
-  /// 自动回退到试听片段（freePart=1）重试。
-  Future<_PlayUrlResult> _fetchPlayUrls(String hash) async {
+  /// 音质从高到低的顺序（与设置页及接口 quality 参数保持一致）
+  static const List<String> _qualityLevels = [
+    '128',
+    '320',
+    'flac',
+    'high',
+    'viper_atmos',
+    'viper_clear',
+    'viper_tape',
+  ];
+
+  /// 生成当前音质选择对应的降级链（从所选音质逐级降到标准音质）
+  @visibleForTesting
+  static List<String> qualityFallbackChain(String? selectedQuality) {
+    final selected = selectedQuality ?? '';
+    final index = _qualityLevels.indexOf(selected);
+    if (index < 0) return const ['128'];
+    return List<String>.unmodifiable(
+      _qualityLevels.sublist(0, index + 1).reversed,
+    );
+  }
+
+  /// 生成试听回退候选：只尝试所选音质与标准音质，避免高阶音质不可用时
+  /// 试听阶段再次遍历整条降级链，导致请求数与切歌等待时间成倍增加。
+  @visibleForTesting
+  static List<String> trialFallbackChain(String? selectedQuality) {
+    final fullChain = qualityFallbackChain(selectedQuality);
+    if (fullChain.length <= 1) return fullChain;
+    return List<String>.unmodifiable([fullChain.first, '128']);
+  }
+
+  /// 获取歌曲播放URL，支持音质降级与试听回退：
+  /// 1. 从当前选择的音质开始逐级降级请求（高音质无权限/资源时回退到较低音质）；
+  /// 2. 完整版均无地址且已登录时，仅对所选音质和标准音质尝试试听片段（freePart=1）。
+  Future<_PlayUrlResult> _fetchPlayUrls(
+    String hash, {
+    bool includeTrialFallback = true,
+  }) async {
     lastUrlError = null;
-    final quality = viperEffectQuality.value.isNotEmpty
+    final selectedQuality = viperEffectQuality.value.isNotEmpty
         ? viperEffectQuality.value
         : preferredQuality.value.apiValue;
+    final qualityCandidates = qualityFallbackChain(selectedQuality);
+    final trialCandidates = trialFallbackChain(selectedQuality);
     final primaryFreePart = userInstance.token.isEmpty ? 1 : 0;
+    int? lastPrimaryCode;
+    int? lastFallbackCode;
+    var sawLoginExpired = false;
 
-    var res = await getMusicUrls(
-      hash: hash,
-      quality: quality,
-      freePart: primaryFreePart,
-    );
-    var body = res.body;
-    var urls = body?['url'];
-    if (urls is List && urls.isNotEmpty) {
-      return _PlayUrlResult(
-        urls: urls,
-        loudness: SongLoudness.fromApiBody(body),
-        isTrial: isTrialResponse(body, requestedFreePart: primaryFreePart),
-        bitRate: _parseBitRate(body),
-      );
-    }
-
-    // 未拿到 URL，打印响应便于排查
-    final primaryCode = body?['error_code'];
-    print(
-      '⚠️ 获取播放URL为空 (hash=$hash, freePart=$primaryFreePart)，响应: $body'.tr,
-    );
-
-    // 回退到试听片段重试
-    int? fallbackCode;
-    if (primaryFreePart != 1) {
-      res = await getMusicUrls(hash: hash, quality: quality, freePart: 1);
-      body = res.body;
-      urls = body?['url'];
-      if (urls is List && urls.isNotEmpty) {
-        final trial = isTrialResponse(body, requestedFreePart: 1);
-        print(trial ? '✅ 已回退到试听片段播放'.tr : '✅ 已回退到免费完整版播放'.tr);
-        return _PlayUrlResult(
-          urls: urls,
-          loudness: SongLoudness.fromApiBody(body),
-          isTrial: trial,
-          bitRate: _parseBitRate(body),
+    Future<_PlayUrlResult?> tryQualities({
+      required int freePart,
+      required bool isFallback,
+      required List<String> candidates,
+    }) async {
+      for (final quality in candidates) {
+        ResponseOptions res;
+        try {
+          res = await getMusicUrls(
+            hash: hash,
+            quality: quality,
+            freePart: freePart,
+          );
+        } catch (e) {
+          // 单个音质请求异常时跳过该音质，继续尝试后续候选
+          print(
+            '⚠️ 获取播放URL异常 (hash=$hash, quality=$quality, freePart=$freePart): $e'
+                .tr,
+          );
+          continue;
+        }
+        final body = res.body;
+        final urls = body?['url'];
+        final code = body?['error_code'];
+        if (urls is List && urls.isNotEmpty) {
+          final trial = isTrialResponse(
+            body,
+            requestedFreePart: freePart,
+          );
+          if (isFallback) {
+            print(
+              trial ? '✅ 已回退到试听片段播放'.tr : '✅ 已回退到免费完整版播放'.tr,
+            );
+          }
+          return _PlayUrlResult(
+            urls: urls,
+            loudness: SongLoudness.fromApiBody(body),
+            isTrial: trial,
+            bitRate: _parseBitRate(body),
+          );
+        }
+        if (isFallback) {
+          lastFallbackCode ??= code;
+        } else {
+          lastPrimaryCode ??= code;
+        }
+        if (code == 20018) {
+          sawLoginExpired = true;
+        }
+        print(
+          '⚠️ 获取播放URL为空 (hash=$hash, quality=$quality, freePart=$freePart)，响应: $body'.tr,
         );
       }
-      fallbackCode = body?['error_code'];
-      print('⚠️ 试听片段也为空，响应: $body'.tr);
+      return null;
     }
 
-    lastUrlError = _describeUrlError(primaryCode, fallbackCode);
+    final primaryResult = await tryQualities(
+      freePart: primaryFreePart,
+      isFallback: false,
+      candidates: qualityCandidates,
+    );
+    if (primaryResult != null) return primaryResult;
+
+    if (primaryFreePart != 1 && includeTrialFallback) {
+      final fallbackResult = await tryQualities(
+        freePart: 1,
+        isFallback: true,
+        candidates: trialCandidates,
+      );
+      if (fallbackResult != null) return fallbackResult;
+    }
+
+    lastUrlError = _describeUrlError(
+      sawLoginExpired ? 20018 : lastPrimaryCode,
+      lastFallbackCode,
+    );
     return const _PlayUrlResult(urls: []);
   }
 
@@ -780,7 +853,10 @@ class AudioService extends GetxService {
         );
         if (cachedUri == null) {
           try {
-            final result = await _fetchPlayUrls(song.hash);
+            final result = await _fetchPlayUrls(
+              song.hash,
+              includeTrialFallback: false,
+            );
             // 试听片段不做缓存，避免后续播放误把片段当完整音频
             if (result.urls.isNotEmpty && !result.isTrial) {
               await _cacheService.cacheFromUrl(

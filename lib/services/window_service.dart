@@ -275,6 +275,8 @@ class WindowService with WindowListener {
     final song = _currentSong;
     final settings = _settingsController;
     final desktopLyricsOn = settings?.values['desktopLyrics'] == 'on';
+    final desktopLyricsLocked =
+        settings?.values['desktopLyricsLocked'] == 'on';
     final miniPlayerOn = settings?.values['miniPlayer'] == 'on';
     final nowPlaying = song == null || song.name.isEmpty
         ? '未在播放'.tr
@@ -301,6 +303,11 @@ class WindowService with WindowListener {
         label:
             '${'桌面歌词'.tr}（${desktopLyricsOn ? '已开启'.tr : '已关闭'.tr}）',
         onClicked: () => _toggleSetting('desktopLyrics'),
+      ),
+      MenuItem(
+        label:
+            '${'锁定桌面歌词位置'.tr}（${desktopLyricsLocked ? '已锁定'.tr : '未锁定'.tr}）',
+        onClicked: () => _toggleSetting('desktopLyricsLocked'),
       ),
       MenuItem(
         label:

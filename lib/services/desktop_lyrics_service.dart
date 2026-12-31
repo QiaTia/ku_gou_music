@@ -77,6 +77,7 @@ class DesktopLyricsService extends GetxController {
   String _lastFont = '';
   int _lastAccent = 0;
   bool _lastTranslationEnabled = true;
+  bool _lastLocked = false;
   String _lastProgressKey = '';
   final List<Worker> _workers = [];
 
@@ -100,6 +101,7 @@ class DesktopLyricsService extends GetxController {
     _lastFont = _settings.values['desktopLyricsFont'] ?? '';
     _lastAccent = _settings.primaryColor.toARGB32();
     _lastTranslationEnabled = _settings.values['lyricsTranslation'] != 'off';
+    _lastLocked = _settings.values['desktopLyricsLocked'] == 'on';
 
     _workers.add(ever(_settings.values, (_) => _onSettingsChanged()));
     _workers.add(ever(_music.audioService.currentSong, (_) => _onSongChanged()));
@@ -135,12 +137,15 @@ class DesktopLyricsService extends GetxController {
       final accent = _settings.primaryColor.toARGB32();
       final translationEnabled =
           _settings.values['lyricsTranslation'] != 'off';
+      final locked = _settings.values['desktopLyricsLocked'] == 'on';
       if (font != _lastFont ||
           accent != _lastAccent ||
-          translationEnabled != _lastTranslationEnabled) {
+          translationEnabled != _lastTranslationEnabled ||
+          locked != _lastLocked) {
         _lastFont = font;
         _lastAccent = accent;
         _lastTranslationEnabled = translationEnabled;
+        _lastLocked = locked;
         _lyricsDirty = true;
         _pushState();
       }
@@ -245,6 +250,15 @@ class DesktopLyricsService extends GetxController {
         unawaited(
           _music.togglePlayPause().then((_) => _pushState(force: true)),
         );
+        break;
+      case DesktopLyricsProtocol.actionToggleLock:
+        final next = _settings.values['desktopLyricsLocked'] == 'on'
+            ? 'off'
+            : 'on';
+        _lastLocked = next == 'on';
+        _settings.setValue('desktopLyricsLocked', next, force: true);
+        _lyricsDirty = true;
+        _pushState(force: true);
         break;
       case DesktopLyricsProtocol.actionClose:
         _settings.setValue('desktopLyrics', 'off', force: true);
@@ -405,6 +419,7 @@ class DesktopLyricsService extends GetxController {
       ],
       'fontFamily': _settings.values['desktopLyricsFont'] ?? '',
       'accentColor': _settings.primaryColor.toARGB32(),
+      'locked': _settings.values['desktopLyricsLocked'] == 'on',
       'noSongText': '暂无播放'.tr,
       'noLyricText': '暂无歌词'.tr,
     };

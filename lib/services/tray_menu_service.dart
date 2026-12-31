@@ -220,6 +220,13 @@ class TrayMenuService extends GetxService {
         _settings.setValue('desktopLyrics', next);
         _pushState(force: true);
         break;
+      case TrayMenuProtocol.actionToggleDesktopLyricsLock:
+        final next = _settings.values['desktopLyricsLocked'] == 'on'
+            ? 'off'
+            : 'on';
+        _settings.setValue('desktopLyricsLocked', next);
+        _pushState(force: true);
+        break;
       case TrayMenuProtocol.actionToggleMiniPlayer:
         final next = _settings.values['miniPlayer'] == 'on' ? 'off' : 'on';
         _settings.setValue('miniPlayer', next);
@@ -272,6 +279,7 @@ class TrayMenuService extends GetxService {
       payload['isDark'],
       payload['fontFamily'],
       payload['desktopLyricsEnabled'],
+      payload['desktopLyricsLocked'],
       payload['miniPlayerEnabled'],
       labels['play'],
       labels['pause'],
@@ -312,6 +320,7 @@ class TrayMenuService extends GetxService {
       'isDark': _resolveDark(),
       'fontFamily': _settings.fontFamily ?? '',
       'desktopLyricsEnabled': _settings.values['desktopLyrics'] == 'on',
+      'desktopLyricsLocked': _settings.values['desktopLyricsLocked'] == 'on',
       'miniPlayerEnabled': _settings.values['miniPlayer'] == 'on',
       'labels': {
         'noSong': '未在播放'.tr,
@@ -322,6 +331,7 @@ class TrayMenuService extends GetxService {
         'pause': '暂停'.tr,
         'next': 'nextTrack'.tr,
         'desktopLyrics': '桌面歌词'.tr,
+        'desktopLyricsLock': '锁定桌面歌词位置'.tr,
         'miniPlayer': '小屏播放器'.tr,
         'quit': 'exitApp'.tr,
         'playing': '正在播放'.tr,
