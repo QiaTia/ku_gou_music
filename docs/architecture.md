@@ -168,23 +168,24 @@ flutter pub run build_runner watch --delete-conflicting-outputs
 | 存储    | `get_storage`           | 2.1.1         | 轻量级本地 KV 存储（用户态/配置）            |
 | 存储    | `sqflite`               | 2.4.3         | 结构化本地数据库                       |
 | 存储    | `sqflite_common_ffi`    | 2.4.2         | 桌面端（Win/macOS/Linux）SQLite FFI |
-| 存储    | `path_provider`         | 2.1.6         | 获取系统目录路径                       |
-| 存储    | `cached_network_image`  | 3.4.1         | 网络图片缓存                         |
-| 网络    | `dio`                   | 5.10.0        | HTTP 客户端（含拦截与签名）               |
+| 存储    | `path_provider`         | 2.1.7         | 获取系统目录路径                       |
+| 存储    | `cached_network_image`  | 4.1.2         | 网络图片缓存                         |
+| 网络    | `dio`                   | 5.12.0        | HTTP 客户端（含拦截与签名）               |
 | 建模    | `freezed_annotation`    | 3.1.0         | 不可变模型注解                        |
 | 建模    | `json_annotation`       | 4.12.0        | JSON 序列化注解                     |
 | UI    | `layout`                | 1.0.5         | 响应式断点布局                        |
-| UI    | `flutter_lyric`         | 3.0.7         | 歌词逐行高亮滚动                       |
+| UI    | `flutter_lyric`         | 3.0.8         | 歌词逐行高亮滚动                       |
 | UI    | `flutter_animate`       | 4.5.2         | 声明式动画                          |
-| UI    | `percent_indicator`     | 4.2.5         | 播放进度/环形指示器                     |
+| UI    | `percent_indicator`     | 4.2.6         | 播放进度/环形指示器                     |
 | UI    | `animated_text_kit`     | 4.3.0         | 文字动效（如加载态）                     |
 | UI    | `flutter_svg`           | 2.3.0         | SVG 资源渲染                       |
-| UI    | `cupertino_icons`       | 1.0.9         | iOS 风格图标                       |
-| UI    | `icons_launcher`        | 2.1.7         | 应用图标生成工具                       |
+| UI    | `cupertino_icons`       | 2.0.0         | iOS 风格图标                       |
+| UI    | `icons_launcher`        | 3.1.0         | 应用图标生成工具                       |
+| 桌面    | `hotkey_manager`        | 0.4.1         | 全局快捷键（nativeapi / Dart FFI）      |
 | 加解密   | `encrypt`               | 5.0.3         | AES 等对称加密                      |
 | 加解密   | `pointycastle`          | 3.9.1         | 底层加密算法库                        |
 | 加解密   | `crypto`                | 3.0.7         | 哈希（MD5 等）                      |
-| 加解密   | `archive`               | 4.0.9         | 压缩/解压（资源处理）                    |
+| 加解密   | `archive`               | 4.8.3         | 压缩/解压（资源处理）                    |
 
 ### 开发依赖
 

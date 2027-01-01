@@ -33,7 +33,7 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
+  cupertino_icons: ^2.0.0
   get:
   audioplayers: ^6.8.1
   layout: 1.0.5
@@ -42,20 +42,20 @@ dependencies:
   audio_session: ^0.2.3
   just_audio_background:
   get_storage: ^2.1.1
-  icons_launcher: ^2.0.4
-  percent_indicator: ^4.2.2
+  icons_launcher: ^3.1.0
+  percent_indicator: ^4.2.6
   animated_text_kit: ^4.2.2
-  cached_network_image: ^3.3.0
+  cached_network_image: ^4.1.2
   flutter_lyric: ^3.0.2
-  archive: ^4.0.9
+  archive: ^4.8.3
   crypto: ^3.0.7
   encrypt: ^5.0.3
   pointycastle: ^3.9.1
-  dio: ^5.9.2
+  dio: ^5.12.0
   video_player: ^2.9.2
   sqflite: ^2.3.0
   sqflite_common_ffi: ^2.3.4
-  path_provider: ^2.1.0
+  path_provider: ^2.1.7
   flutter_animate: ^4.5.2
   flutter_svg: ^2.2.4
   freezed_annotation: ^3.1.0 
@@ -68,7 +68,7 @@ dependencies:
   system_tray: ^0.1.1
   flutter_localizations:
     sdk: flutter
-  hotkey_manager: 0.2.3
+  hotkey_manager: ^0.4.1
 
 # 本地修复 fork：上游 3.4.2 在 Windows 上并发写缓存索引 JSON 触发 errno 5，
 # 修复点见 third_party/flutter_cache_manager/lib/src/storage/cache_info_repositories/json_cache_info_repository.dart
@@ -82,8 +82,6 @@ dependency_overrides:
     path: third_party/media_kit_video
   media_kit_native_event_loop:
     path: third_party/media_kit_native_event_loop
-  hotkey_manager_macos:
-    path: third_party/hotkey_manager_macos
   # 本地补丁：基于上游 0.2.4，新增音频输出设备枚举与按播放器切换（MediaPlayer.AudioDevice），
   # 并修复中文/非 ASCII 路径（如 OneDrive 重定向的“文档”目录）本地缓存文件与 data: 占位源无法播放
   just_audio_windows:

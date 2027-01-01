@@ -29,13 +29,13 @@ git push origin v1.0.0
 
 > **部分平台失败仍会发版**：只要 Android / Windows / macOS 中至少一个构建成功，就会创建 Release，并在 Release Notes 中标注各平台结果。macOS 失败时，`flutter build macos --release` 的完整输出会保存为 `macos-build-error-log` artifact，关键错误行同时写入 Job Summary 与 `::error::` 注解，可在 Actions 运行页直接查看。
 
-每个 job 的固定流程：checkout → Flutter 3.44.1（stable，缓存）→ `flutter pub get` → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
+每个 job 的固定流程：checkout → Flutter 3.50.4（stable，缓存）→ `flutter pub get` → 构建 → 打包重命名 → 上传 artifact（保留 30 天）。
 
 > `.freezed.dart` / `.g.dart` 生成代码已全部提交到仓库，CI 不执行 `build_runner`（模型改动请在本地重新生成后提交）。
 
-> Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`。因当前 GitHub 托管 macOS arm64 runner 容量紧张、作业常无法分配，macOS 在 `macos-15-intel` 上通过 `FLUTTER_XCODE_ARCHS=arm64` 交叉编译出纯 arm64 应用（xcodebuild 与 Dart AOT 快照均为 arm64，打包前用 `lipo -archs` 校验）。
+> Flutter 3.50.4 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`。因当前 GitHub 托管 macOS arm64 runner 容量紧张、作业常无法分配，macOS 在 `macos-15-intel` 上通过 `FLUTTER_XCODE_ARCHS=arm64` 交叉编译出纯 arm64 应用（xcodebuild 与 Dart AOT 快照均为 arm64，打包前用 `lipo -archs` 校验）。
 
-> **macOS 全量使用 Swift Package Manager，无需安装 CocoaPods**：上游 `hotkey_manager_macos` 0.2.x 未提供 SwiftPM 清单，导致 Flutter 回退到 CocoaPods；项目通过 `dependency_overrides` 使用 `third_party/hotkey_manager_macos` 本地 fork 补齐 `Package.swift`（依赖 `soffes/HotKey` 0.2.1 的 SwiftPM 版本），与 `system_tray` / `media_kit_*` 的处理方式一致。
+> **macOS 全量使用 Swift Package Manager，无需安装 CocoaPods**：`hotkey_manager` 0.4.x 基于 `nativeapi` 的 Dart FFI 实现系统快捷键，移除了 macOS 原生插件（不再依赖 `hotkey_manager_macos` podspec）；其余 Darwin 插件均已通过 SwiftPM 清单或本地 `third_party/` fork 支持 SwiftPM。
 
 ### Android 签名（可选）
 

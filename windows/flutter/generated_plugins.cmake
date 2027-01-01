@@ -5,12 +5,11 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   audioplayers_windows
   desktop_multi_window
-  hotkey_manager_windows
   just_audio_windows
   media_kit_libs_windows_video
-  media_kit_video
   screen_retriever_windows
   system_tray
+  media_kit_video
   window_manager
 )
 

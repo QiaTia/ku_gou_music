@@ -9,7 +9,7 @@
 #   - 任一构建 job 成功即发布 Release（macOS 失败不阻断 Android/Windows 发版）；
 #     macOS 失败时会将完整构建日志上传为 macos-build-error-log artifact 并写入
 #     Job Summary / ::error:: 注解，方便定位问题
-#   - Flutter 3.44.1 的 build windows / build macos 不支持 --target-platform，
+#   - Flutter 3.50.4 的 build windows / build macos 不支持 --target-platform，
 #     产物架构由 runner 主机决定；macOS 通过 FLUTTER_XCODE_ARCHS=arm64 在 Intel
 #     runner 上交叉编译出纯 arm64 应用（避开 arm64 托管 runner 容量问题）
 #   - macOS 不配置 Apple 证书，采用 ad-hoc 签名；如需分发给他人请自行重签
@@ -62,7 +62,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.1'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -169,7 +169,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.1'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -202,14 +202,15 @@ jobs:
       FLUTTER_XCODE_CODE_SIGN_STYLE: Manual  # 覆盖工程中的 Automatic 签名，免开发团队
       FLUTTER_XCODE_CODE_SIGN_IDENTITY: "-"  # ad-hoc 签名
       FLUTTER_XCODE_DEVELOPMENT_TEAM: ""
-      FLUTTER_XCODE_CODE_SIGNING_REQUIRED: "NO"
+      # 不设置 CODE_SIGNING_REQUIRED=NO：Flutter 3.50 下会导致嵌套的 sqlite3.framework
+      # 校验失败（code object is not signed at all），仅靠上面三项即可完成 ad-hoc 签名
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.1'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
