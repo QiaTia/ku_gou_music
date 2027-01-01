@@ -1,0 +1,32 @@
+//
+//  HotKeyExtension+NSEventModifierFlags.swift
+//  hotkey_manager
+//
+//  Created by Lijy91 on 2021/7/23.
+//
+
+import Cocoa
+
+extension NSEvent.ModifierFlags {
+  public init(pluginModifiers: Array) {
+    self.init()
+    if (pluginModifiers.contains("alt")) {
+      insert(.option)
+    }
+    if (pluginModifiers.contains("capsLock")) {
+      insert(.capsLock)
+    }
+    if (pluginModifiers.contains("control")) {
+      insert(.control)
+    }
+    if (pluginModifiers.contains("fn")) {
+      insert(.function)
+    }
+    if (pluginModifiers.contains("meta")) {
+      insert(.command)
+    }
+    if (pluginModifiers.contains("shift")) {
+      insert(.shift)
+    }
+  }
+}

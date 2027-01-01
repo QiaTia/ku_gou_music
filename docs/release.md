@@ -35,6 +35,8 @@ git push origin v1.0.0
 
 > Flutter 3.44.1 的 `flutter build windows` / `flutter build macos` 不支持 `--target-platform`。因当前 GitHub 托管 macOS arm64 runner 容量紧张、作业常无法分配，macOS 在 `macos-15-intel` 上通过 `FLUTTER_XCODE_ARCHS=arm64` 交叉编译出纯 arm64 应用（xcodebuild 与 Dart AOT 快照均为 arm64，打包前用 `lipo -archs` 校验）。
 
+> **macOS 全量使用 Swift Package Manager，无需安装 CocoaPods**：上游 `hotkey_manager_macos` 0.2.x 未提供 SwiftPM 清单，导致 Flutter 回退到 CocoaPods；项目通过 `dependency_overrides` 使用 `third_party/hotkey_manager_macos` 本地 fork 补齐 `Package.swift`（依赖 `soffes/HotKey` 0.2.1 的 SwiftPM 版本），与 `system_tray` / `media_kit_*` 的处理方式一致。
+
 ### Android 签名（可选）
 
 在仓库 **Settings → Secrets and variables → Actions** 配置以下 secrets 后，workflow 自动解码 keystore 并用其签名；未配置时回退 debug 签名：
