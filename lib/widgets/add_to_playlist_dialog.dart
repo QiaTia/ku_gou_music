@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:ku_gou_music/api/playlist/track.dart';
 import 'package:ku_gou_music/api/top/top.dart';
 import 'package:ku_gou_music/api/user/user.dart';
+import 'package:ku_gou_music/store/user.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
     show SongItemStruct;
@@ -77,15 +78,18 @@ class _AddToPlaylistDialogState extends State<AddToPlaylistDialog> {
         throw Exception(body?['msg'] ?? '获取歌单失败'.tr);
       }
 
-      final listData = body['data']?['list'];
-      if (listData is List) {
-        setState(() {
-          _playlists = listData
-              .whereType<Map<String, dynamic>>()
-              .map((item) => PlaylistModel.fromJson(item))
-              .toList();
-        });
-      }
+      final items = parseUserPlaylistItems(body);
+      final userid = userInstance.userid;
+      setState(() {
+        _playlists = items
+            .map(PlaylistModel.fromJson)
+            // 与 MoeKoe 一致：仅展示自己创建的歌单，收藏的他人的歌单不能添加歌曲；
+            // 接口缺少 list_create_userid 时不误过滤
+            .where(
+              (p) => p.listCreateUserid == null || p.listCreateUserid == userid,
+            )
+            .toList();
+      });
     } catch (e) {
       setState(() {
         _error = e.toString();
@@ -97,17 +101,33 @@ class _AddToPlaylistDialogState extends State<AddToPlaylistDialog> {
     }
   }
 
+  /// 用户歌单（/v7/get_all_list）的增删歌曲使用 listid，旧字段 specialid 兜底
+  int? _playlistListId(PlaylistModel playlist) =>
+      playlist.listId ?? playlist.specialid;
+
   /// 将歌曲添加到指定歌单
   Future<void> _addToPlaylist(PlaylistModel playlist) async {
+    final listId = _playlistListId(playlist);
+    if (listId == null) {
+      Get.snackbar(
+        '添加失败'.tr,
+        '歌单信息异常'.tr,
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: Colors.red[50],
+        colorText: Colors.red,
+        duration: const Duration(seconds: 2),
+      );
+      return;
+    }
     setState(() {
-      _addingToListId = playlist.specialid;
+      _addingToListId = listId;
     });
 
     try {
       final songData = _buildSongData();
       final response = await addToPlaylist(
         songsData: [songData],
-        listId: playlist.specialid!,
+        listId: listId,
       );
 
       if (response.body?['status'] == 1) {
@@ -374,14 +394,18 @@ class _AddToPlaylistDialogState extends State<AddToPlaylistDialog> {
       itemCount: _playlists.length,
       itemBuilder: (context, index) {
         final playlist = _playlists[index];
-        final isAdding = _addingToListId == playlist.specialid;
+        final isAdding = _addingToListId == _playlistListId(playlist);
+        final rawCover = (playlist.pic?.isNotEmpty ?? false)
+            ? playlist.pic!
+            : (playlist.imgurl ?? '');
+        final cover = rawCover.isEmpty ? '' : getImageUri(rawCover);
 
         return ListTile(
           leading: ClipRRect(
             borderRadius: BorderRadius.circular(4),
-            child: playlist.imgurl != null && playlist.imgurl!.isNotEmpty
+            child: cover.isNotEmpty
                 ? CachedNetworkImage(
-                    imageUrl: playlist.imgurl!,
+                    imageUrl: cover,
                     width: 48,
                     height: 48,
                     fit: BoxFit.cover,
@@ -405,7 +429,7 @@ class _AddToPlaylistDialogState extends State<AddToPlaylistDialog> {
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: Text(
-            '${playlist.collectcount ?? 0}首'.tr,
+            '${playlist.collectcount ?? playlist.songCount ?? 0}首'.tr,
             style: TextStyle(fontSize: 12, color: Colors.grey[500]),
           ),
           trailing: isAdding

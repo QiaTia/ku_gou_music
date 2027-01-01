@@ -29,10 +29,43 @@ void main() {
       call,
     ) async {
       windowCalls.add(call);
+      // windowManager.center()/getSize() 依赖 getBounds 返回窗口位置与尺寸
+      if (call.method == 'getBounds') {
+        return <String, dynamic>{
+          'x': 0.0,
+          'y': 0.0,
+          'width': 1280.0,
+          'height': 720.0,
+        };
+      }
       // windowManager.show() 内部会先查询 isMinimized
       if (call.method == 'isMinimized') return false;
       return true;
     });
+    final primaryDisplay = <String, dynamic>{
+      'id': 'primary',
+      'name': 'Primary',
+      'size': <String, dynamic>{'width': 1920.0, 'height': 1080.0},
+      'visiblePosition': <String, dynamic>{'dx': 0.0, 'dy': 0.0},
+      'visibleSize': <String, dynamic>{'width': 1920.0, 'height': 1040.0},
+      'scaleFactor': 1.0,
+    };
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.leanflutter.plugins/screen_retriever'),
+      (call) async {
+        switch (call.method) {
+          case 'getCursorScreenPoint':
+            return <String, dynamic>{'dx': 100.0, 'dy': 100.0};
+          case 'getPrimaryDisplay':
+            return primaryDisplay;
+          case 'getAllDisplays':
+            return <String, dynamic>{
+              'displays': <dynamic>[primaryDisplay],
+            };
+        }
+        return null;
+      },
+    );
     messenger.setMockMethodCallHandler(
       const MethodChannel('flutter/system_tray'),
       (call) async {
@@ -101,6 +134,30 @@ void main() {
     );
 
     expect(windowCalls.where((c) => c.method == 'hide'), hasLength(1));
+  });
+
+  test('Windows 启动时在首次 show 前按可见区域居中', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    Get.put<SettingsController>(_FakeSettingsController());
+
+    await WindowService.instance.init(
+      minimizeToTray: true,
+      customTrayMenu: false,
+    );
+
+    final setBoundsCalls = windowCalls
+        .where((c) => c.method == 'setBounds')
+        .toList();
+    expect(setBoundsCalls, isNotEmpty);
+    final args = setBoundsCalls.last.arguments as Map;
+    // (1920 - 1280) / 2 = 320，(1040 - 720) / 2 = 160
+    expect(args['x'], 320.0);
+    expect(args['y'], 160.0);
+
+    final centerIndex = windowCalls.indexWhere((c) => c.method == 'setBounds');
+    final showIndex = windowCalls.indexWhere((c) => c.method == 'show');
+    expect(centerIndex, greaterThanOrEqualTo(0));
+    expect(showIndex, greaterThan(centerIndex));
   });
 }
 

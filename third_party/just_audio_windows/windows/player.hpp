@@ -1,6 +1,18 @@
 #pragma comment(lib, "windowsapp")
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
 
 // This must be included before many other Windows headers.
 #include <windows.h>
@@ -10,6 +22,7 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include "platform_thread.hpp"
 #include "uri_utils.hpp"
 
 #include <winrt/Windows.Devices.Enumeration.h>
@@ -18,7 +31,18 @@
 #include <winrt/Windows.Media.Audio.h>
 #include <winrt/Windows.Media.Core.h>
 #include <winrt/Windows.Media.Playback.h>
+#include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.h>
+// One line per method call is useful when working on the plugin and pure noise
+// in a shipped app — every setVolume, setSpeed, setPitch, setSkipSilence,
+// setLoopMode and setShuffleMode shows up in the user's log. Keep it for debug
+// builds, where NDEBUG is not defined. Real errors are logged either way.
+#ifndef NDEBUG
+#define JAW_TRACE(expr) do { std::cerr << expr << std::endl; } while (0)
+#else
+#define JAW_TRACE(expr) do { } while (0)
+#endif
+
 #define TO_MILLISECONDS(timespan) timespan.count() / 10000
 #define TO_MICROSECONDS(timespan) TO_MILLISECONDS(timespan) * 1000
 
@@ -78,6 +102,200 @@ auto TO_WIDESTRING = [](std::string string) -> std::wstring {
   return utf16_string;
 };
 
+namespace {
+
+std::mutex g_materialized_files_mutex;
+std::vector<std::wstring> g_materialized_files;
+std::atomic<uint64_t> g_materialize_seq{0};
+
+/// 常驻 MTA 线程：WinRT 异步接口在 STA 平台线程上 .get() 可能死锁，
+/// 统一放到同一个 MTA 线程同步执行，避免每次打开文件都新建线程。
+class MtaWorker {
+ public:
+  static MtaWorker& Instance() {
+    static MtaWorker instance;
+    return instance;
+  }
+
+  void Run(const std::function<void()>& task) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!thread_.joinable()) {
+      thread_ = std::thread([this] { WorkerLoop(); });
+    }
+    task_ = task;
+    done_ = false;
+    cv_.notify_all();
+    cv_.wait(lock, [this] { return done_; });
+  }
+
+ private:
+  MtaWorker() = default;
+  ~MtaWorker() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+  }
+  MtaWorker(const MtaWorker&) = delete;
+  MtaWorker& operator=(const MtaWorker&) = delete;
+
+  void WorkerLoop() {
+    try {
+      winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    } catch (...) {
+    }
+    for (;;) {
+      std::function<void()> task;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [this] { return stop_ || task_ != nullptr; });
+        if (stop_) return;
+        task = std::move(task_);
+        task_ = nullptr;
+      }
+      try {
+        task();
+      } catch (...) {
+      }
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        done_ = true;
+      }
+      cv_.notify_all();
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::thread thread_;
+  std::function<void()> task_;
+  bool done_ = false;
+  bool stop_ = false;
+};
+
+bool FileHasExpectedSize(const std::wstring& path, size_t expected_size) {
+  WIN32_FILE_ATTRIBUTE_DATA attr{};
+  if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
+    return false;
+  }
+  if (attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+    return false;
+  }
+  LARGE_INTEGER size{};
+  size.LowPart = attr.nFileSizeLow;
+  size.HighPart = static_cast<LONG>(attr.nFileSizeHigh);
+  return size.QuadPart == static_cast<LONGLONG>(expected_size);
+}
+
+/// 将 data: URI 内容写入临时文件，返回宽字符路径（Windows MediaSource 不支持 data: URI）
+std::wstring MaterializeDataUri(const std::string& uri) {
+  if (uri.rfind("data:", 0) != 0) return L"";
+  const size_t comma = uri.find(',');
+  if (comma == std::string::npos || comma <= 5) return L"";
+  // 防止超大 data URI 一次性解码占用过多内存（静音占位符仅几十字节）
+  constexpr size_t kMaxPayloadBytes = 16 * 1024 * 1024;
+  if (uri.size() - comma > kMaxPayloadBytes * 2) return L"";
+  const std::string meta = uri.substr(5, comma - 5);
+  const std::string payload = uri.substr(comma + 1);
+  const bool is_base64 = meta.find(";base64") != std::string::npos;
+  const std::string bytes =
+      is_base64 ? DecodeBase64(payload) : PercentDecode(payload);
+  if (bytes.empty() || bytes.size() > kMaxPayloadBytes) return L"";
+
+  // FNV-1a 哈希生成稳定文件名，同一 URI 只写一次
+  uint64_t hash = 1469598103934665603ULL;
+  for (unsigned char c : uri) {
+    hash ^= c;
+    hash *= 1099511628211ULL;
+  }
+  const std::wstring ext =
+      meta.find("wav") != std::string::npos ? L".wav" : L".bin";
+
+  wchar_t temp_dir[MAX_PATH] = {0};
+  const DWORD len = ::GetTempPathW(MAX_PATH, temp_dir);
+  if (len == 0 || len >= MAX_PATH) return L"";
+  const std::wstring path = std::wstring(temp_dir, len) +
+                            L"ku_gou_music_data_" + std::to_wstring(hash) + ext;
+
+  if (FileHasExpectedSize(path, bytes.size())) {
+    std::lock_guard<std::mutex> lock(g_materialized_files_mutex);
+    if (std::find(g_materialized_files.begin(), g_materialized_files.end(),
+                  path) == g_materialized_files.end()) {
+      g_materialized_files.push_back(path);
+    }
+    return path;
+  }
+
+  // 先写唯一临时文件再原子替换，避免多实例并发写同一路径导致内容损坏
+  const std::wstring temp_path =
+      path + L"." + std::to_wstring(::GetCurrentProcessId()) + L"_" +
+      std::to_wstring(++g_materialize_seq) + L".tmp";
+  FILE* fp = nullptr;
+  if (::_wfopen_s(&fp, temp_path.c_str(), L"wb") != 0 || fp == nullptr) {
+    return L"";
+  }
+  const size_t written = std::fwrite(bytes.data(), 1, bytes.size(), fp);
+  const bool flushed = std::fflush(fp) == 0;
+  std::fclose(fp);
+  if (written != bytes.size() || !flushed) {
+    ::DeleteFileW(temp_path.c_str());
+    return L"";
+  }
+  if (!::MoveFileExW(temp_path.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    ::DeleteFileW(temp_path.c_str());
+    return FileHasExpectedSize(path, bytes.size()) ? path : L"";
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_materialized_files_mutex);
+    if (std::find(g_materialized_files.begin(), g_materialized_files.end(),
+                  path) == g_materialized_files.end()) {
+      g_materialized_files.push_back(path);
+    }
+  }
+  return path;
+}
+
+/// 通过 StorageFile 打开本地文件生成 MediaSource（支持中文等非 ASCII 路径）
+MediaSource CreateMediaSourceFromLocalPath(const std::wstring& wide_path) {
+  winrt::Windows::Storage::StorageFile file{nullptr};
+  std::string error_message;
+  MtaWorker::Instance().Run([&file, &error_message, wide_path]() {
+    try {
+      file = winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(
+                 wide_path)
+                 .get();
+    } catch (const winrt::hresult_error& e) {
+      error_message = winrt::to_string(e.message());
+    } catch (...) {
+    }
+  });
+  if (!file) {
+    throw std::invalid_argument("Failed to open local file: " +
+                                (error_message.empty() ? std::string("unknown")
+                                                       : error_message));
+  }
+  return MediaSource::CreateFromStorageFile(file);
+}
+
+}  // namespace
+
+/// 删除为 data: URI 创建的全部临时文件（插件析构时调用）
+void CleanupMaterializedDataUris() {
+  std::vector<std::wstring> paths;
+  {
+    std::lock_guard<std::mutex> lock(g_materialized_files_mutex);
+    paths.swap(g_materialized_files);
+  }
+  for (const auto& path : paths) {
+    ::DeleteFileW(path.c_str());
+  }
+}
+
 
 class JustAudioEventSink {
 public:
@@ -85,7 +303,7 @@ public:
   JustAudioEventSink(JustAudioEventSink const&) = delete;
   JustAudioEventSink& operator=(JustAudioEventSink const&) = delete;
 
-  JustAudioEventSink::JustAudioEventSink(flutter::BinaryMessenger* messenger, const std::string& id) {
+  JustAudioEventSink(flutter::BinaryMessenger* messenger, const std::string& id) {
     auto event_channel =
       std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(messenger, id, &flutter::StandardMethodCodec::GetInstance());
 
@@ -119,7 +337,21 @@ private:
 
 class AudioPlayer {
 private:
-  bool disposed_ = false;
+  // Read from WinRT callback threads, written from the platform thread.
+  std::atomic<bool> disposed_{false};
+  bool engine_shutting_down_ = false;
+
+  // Whether `load` has ever been handled for this player.
+  //
+  // WinRT reports MediaPlaybackState::None while a source is being swapped in,
+  // not only when nothing is loaded: loadSource starts by clearing the playback
+  // list, which fires CurrentItemChanged with no media attached. Reporting that
+  // as `idle` tells just_audio the platform has gone away — it responds with
+  // _setPlatformActive(false), which aborts the load that is still in flight
+  // with PlayerInterruptedException('Loading interrupted') and leaves the app
+  // with no audio and no obvious reason why. Before any source has been set,
+  // None really does mean idle.
+  bool source_set_ = false;
 
   void Dispose() {
     if (disposed_) return;
@@ -129,7 +361,11 @@ private:
     mediaPlayer.MediaFailed(media_failed_token_);
     mediaPlaybackList.CurrentItemChanged(item_changed_token_);
     mediaPlaybackList.ItemFailed(item_failed_token_);
-    player_channel_->SetMethodCallHandler(nullptr);
+    // Not at engine shutdown: the messenger's engine is already gone, and
+    // unregistering dereferences it. The engine drops its handlers with it.
+    if (!engine_shutting_down_) {
+      player_channel_->SetMethodCallHandler(nullptr);
+    }
     event_sink_.reset();
     data_sink_.reset();
     mediaPlayer.Close();
@@ -161,6 +397,35 @@ public:
   std::unique_ptr<JustAudioEventSink> event_sink_ = nullptr;
   std::unique_ptr<JustAudioEventSink> data_sink_ = nullptr;
 
+  bool buffering_progress_warned_ = false;
+
+  // Drains on the platform thread, and outlives every player (see the plugin's
+  // destructor), so holding it raw here would still be safe — the shared_ptr
+  // just makes that guarantee local.
+  std::shared_ptr<PlatformThreadDispatcher> dispatcher_;
+
+  // Liveness token for work posted to the platform thread. A posted task takes
+  // a weak_ptr and drops itself if this player was destroyed in the meantime.
+  // Checking it is enough because both the drain and this player's destruction
+  // happen on the platform thread, so the player cannot go away between the
+  // check and the call.
+  std::shared_ptr<int> life_ = std::make_shared<int>(0);
+
+  // Runs [task] on the platform thread, or inline if there is nothing to
+  // marshal onto — which is what this plugin did everywhere before.
+  void OnPlatformThread(std::function<void()> task) {
+    if (!dispatcher_ || !dispatcher_->available() ||
+        dispatcher_->on_platform_thread()) {
+      task();
+      return;
+    }
+    std::weak_ptr<int> life = life_;
+    dispatcher_->Post([life, task = std::move(task)]() {
+      if (life.expired()) return;
+      task();
+    });
+  }
+
   // Tokens for event unsubscription
   winrt::event_token playback_state_token_{};
   winrt::event_token media_failed_token_{};
@@ -168,8 +433,26 @@ public:
   winrt::event_token item_failed_token_{};
 
 public:
-  AudioPlayer::AudioPlayer(std::string idx, flutter::BinaryMessenger* messenger) {
+  AudioPlayer(std::string idx, flutter::BinaryMessenger* messenger,
+              std::shared_ptr<PlatformThreadDispatcher> dispatcher) {
     id = idx;
+    dispatcher_ = std::move(dispatcher);
+
+    // Opt out of the System Media Transport Controls.
+    //
+    // MediaPlayer.CommandManager.IsEnabled defaults to true, so Windows
+    // auto-integrates every player with the SMTC: the OS shows a media flyout
+    // and routes hardware media keys straight to mediaPlayer. That is wrong for
+    // a platform implementation on two counts. The flyout is blank, because
+    // nothing here ever publishes a title, artist or artwork. And a media key
+    // moves the native player without telling the Dart side, so just_audio's
+    // `playing` — which it updates from our data events — flips underneath the
+    // app while the app's own transport state does not, leaving position math
+    // and any UI built on it out of sync.
+    //
+    // Callers that want OS controls should publish them deliberately, which on
+    // Flutter means audio_service. Leaving this on takes that choice away.
+    mediaPlayer.CommandManager().IsEnabled(false);
 
     // Set up channels
     player_channel_ =
@@ -219,7 +502,10 @@ public:
         break;
       }
 
-      event_sink_->Error(code, errorMessage);
+      OnPlatformThread([this, code, errorMessage] {
+        if (disposed_) return;
+        event_sink_->Error(code, errorMessage);
+      });
     });
 
     mediaPlaybackList.MaxPlayedItemsToKeepOpen(2);
@@ -255,11 +541,23 @@ public:
         break;
       }
 
-      event_sink_->Error(code, message);
+      OnPlatformThread([this, code, message] {
+        if (disposed_) return;
+        event_sink_->Error(code, message);
+      });
     });
   }
 
-  AudioPlayer::~AudioPlayer() {
+  ~AudioPlayer() {
+    Dispose();
+  }
+
+  // Disposes the player during engine shutdown, without touching the
+  // messenger. Only the plugin's destructor may call this: anywhere else the
+  // engine is alive, and the method channel would keep a handler pointing at a
+  // destroyed player.
+  void DisposeForEngineShutdown() {
+    engine_shutting_down_ = true;
     Dispose();
   }
 
@@ -267,31 +565,47 @@ public:
     return id == playerId;
   }
 
-  void AudioPlayer::HandleMethodCall(
+  void HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& method_call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result
   ) {
     const auto* args = std::get_if<flutter::EncodableMap>(method_call.arguments());
 
-    std::cerr << "[just_audio_windows] Called " << method_call.method_name() << std::endl;
+    JAW_TRACE("[just_audio_windows] Called " << method_call.method_name());
 
     if (method_call.method_name().compare("load") == 0) {
       const auto* audioSourceData = std::get_if<flutter::EncodableMap>(ValueOrNull(*args, "audioSource"));
       const auto* initialPosition = std::get_if<int>(ValueOrNull(*args, "initialPosition"));
       const auto* initialIndex = std::get_if<int>(ValueOrNull(*args, "initialIndex"));
 
+      // Before loadSource, not after: clearing the playback list inside it
+      // already broadcasts a state event.
+      source_set_ = true;
+
+      // `catch (char* error)` caught nothing: no code here throws a raw string,
+      // while createMediaSource throws std::invalid_argument for a source type
+      // it does not support, and every WinRT call in this path can throw
+      // winrt::hresult_error. An uncaught C++ exception escaping a method-call
+      // handler calls std::terminate, so what should have been a catchable Dart
+      // error killed the process instead. The seeks moved inside the try for the
+      // same reason: they sat outside it, so a WinRT throw from either one had
+      // nothing to catch it either.
       try {
         loadSource(*audioSourceData);
-      } catch (char* error) {
-        return result->Error("load_error", error);
-      }
 
-      if (initialIndex != nullptr) {
-        seekToItem((uint32_t)*initialIndex);
-      }
+        if (initialIndex != nullptr) {
+          seekToItem((uint32_t)*initialIndex);
+        }
 
-      if (initialPosition != nullptr) {
-        seekToPosition(*initialPosition);
+        if (initialPosition != nullptr) {
+          seekToPosition(*initialPosition);
+        }
+      } catch (const winrt::hresult_error& error) {
+        return result->Error("load_error", winrt::to_string(error.message()));
+      } catch (const std::exception& error) {
+        return result->Error("load_error", error.what());
+      } catch (...) {
+        return result->Error("load_error", "Unknown error loading the audio source");
       }
 
       result->Success(flutter::EncodableMap());
@@ -473,7 +787,7 @@ public:
     }
   }
 
-  void AudioPlayer::loadSource(const flutter::EncodableMap& source) const& {
+  void loadSource(const flutter::EncodableMap& source) const& {
     if(disposed_) return;
     auto items = mediaPlaybackList.Items();
     items.Clear(); // Always clear the list since we are resetting
@@ -498,7 +812,7 @@ public:
   /**
   * Creates a single MediaPlaybackItem, which can be used directly or inside a list.
   */
-  Playback::MediaPlaybackItem AudioPlayer::createMediaPlaybackItem(const flutter::EncodableMap& source) const& {
+  Playback::MediaPlaybackItem createMediaPlaybackItem(const flutter::EncodableMap& source) const& {
     const std::string* type = std::get_if<std::string>(ValueOrNull(source, "type"));
 
     if (type->compare("clipping") == 0) {
@@ -536,12 +850,44 @@ public:
   /**
   * Creates a single MediaSource.
   */
-  MediaSource AudioPlayer::createMediaSource(const flutter::EncodableMap& source) const {
+  MediaSource createMediaSource(const flutter::EncodableMap& source) const {
       const std::string* type = std::get_if<std::string>(ValueOrNull(source, "type"));
       if (type->compare("progressive") == 0 || type->compare("dash") == 0 || type->compare("hls") == 0) {
           const auto* uri = std::get_if<std::string>(ValueOrNull(source, "uri"));
+          const std::string uri_str = uri != nullptr ? *uri : std::string();
+          // 本地文件：先解码百分号编码再通过 StorageFile 打开，
+          // 避免 WinRT MediaSource 无法解析含中文等非 ASCII 字符的 file:// URI
+          // （例如 OneDrive 重定向后的“文档”目录）
+          if (uri_str.rfind("file:", 0) == 0) {
+              try {
+                  const std::wstring path =
+                      TO_WIDESTRING(FileUriToLocalPath(uri_str));
+                  if (!path.empty()) {
+                      return CreateMediaSourceFromLocalPath(path);
+                  }
+              } catch (const std::exception& e) {
+                  std::cerr << "[just_audio_windows] Failed to open local file, "
+                               "falling back to URI: "
+                            << e.what() << std::endl;
+              } catch (...) {
+              }
+          }
+          // data: URI（静音占位符）：Windows MediaSource 不支持，先落到临时文件
+          if (uri_str.rfind("data:", 0) == 0) {
+              try {
+                  const std::wstring path = MaterializeDataUri(uri_str);
+                  if (!path.empty()) {
+                      return CreateMediaSourceFromLocalPath(path);
+                  }
+              } catch (const std::exception& e) {
+                  std::cerr << "[just_audio_windows] Failed to materialize data "
+                               "URI, falling back to URI: "
+                            << e.what() << std::endl;
+              } catch (...) {
+              }
+          }
           return MediaSource::CreateFromUri(
-              Uri(TO_WIDESTRING(EncodeSpacesInUri(*uri)))
+              Uri(TO_WIDESTRING(EncodeSpacesInUri(uri_str)))
           );
       }
       else {
@@ -550,7 +896,7 @@ public:
   }
 
 
-  void AudioPlayer::broadcastState() {
+  void broadcastState() {
     try {
       broadcastPlaybackEvent();
     } catch (winrt::hresult_error const& ex) {
@@ -564,7 +910,7 @@ public:
     }
   }
 
-  void AudioPlayer::broadcastPlaybackEvent() {
+  void broadcastPlaybackEvent() {
     if(disposed_) return;
     auto session = mediaPlayer.PlaybackSession();
 
@@ -582,8 +928,13 @@ public:
     }
     catch (...)
     {
-      // If an error occurs, log it and use 1 as the buffering progress
-      std::cerr << "[just_audio_windows]: Broadcast playback event error: Error accessing BufferingProgress. Using default value of 1." << std::endl;
+      // If an error occurs, log it and use 1 as the buffering progress. Once
+      // per player: a source that does not support the property does not start
+      // supporting it, so this otherwise repeated on every playback event.
+      if (!buffering_progress_warned_) {
+        buffering_progress_warned_ = true;
+        std::cerr << "[just_audio_windows]: Broadcast playback event error: Error accessing BufferingProgress. Using default value of 1." << std::endl;
+      }
       bufferingProgress = 1;
     }
 
@@ -602,26 +953,39 @@ public:
       eventData[flutter::EncodableValue("currentIndex")] = flutter::EncodableValue(0); //int
     }
 
-    event_sink_->Success(eventData);
+    // Only the channel write is deferred. The payload above is deliberately
+    // built on whatever thread the event arrived on: processingState and the
+    // position/duration fields read live session state, so building it on the
+    // platform thread instead would report whatever WinRT happens to say by the
+    // time it gets there. Mid-load that is MediaPlaybackState::None, which maps
+    // to `idle`, and just_audio treats an idle event as the platform having gone
+    // away and tears the player down under an in-flight load.
+    OnPlatformThread([this, eventData = std::move(eventData)] {
+      if (disposed_) return;
+      event_sink_->Success(eventData);
+    });
   }
 
-  int AudioPlayer::processingState(Playback::MediaPlaybackState state) {
+  int processingState(Playback::MediaPlaybackState state) {
     if(disposed_) return 0;
     auto session = mediaPlayer.PlaybackSession();
 
     if (state == Playback::MediaPlaybackState::None) {
-      return 0; //idle
+      // See source_set_: once a source has been set, None is a gap between
+      // sources rather than an idle player.
+      return source_set_ ? 1 /*loading*/ : 0 /*idle*/;
     } else if (state == Playback::MediaPlaybackState::Opening) {
       return 1; //loading
     } else if (state == Playback::MediaPlaybackState::Buffering) {
       return 2;//buffering
-    } else if (session.Position().count() == session.NaturalDuration().count()) {
+    } else if (session.NaturalDuration().count() > 0 &&
+               session.Position().count() == session.NaturalDuration().count()) {
       return 4; //completed
     }
     return 3; //ready
   }
 
-  void AudioPlayer::broadcastDataEvent() {
+  void broadcastDataEvent() {
     if(disposed_) return;
     auto session = mediaPlayer.PlaybackSession();
     auto eventData = flutter::EncodableMap();
@@ -634,10 +998,14 @@ public:
     eventData[flutter::EncodableValue("loopMode")] = flutter::EncodableValue(getLoopMode());
     eventData[flutter::EncodableValue("shuffleMode")] = flutter::EncodableValue(getShuffleMode());
 
-    data_sink_->Success(eventData);
+    // As above: payload here, write on the platform thread.
+    OnPlatformThread([this, eventData = std::move(eventData)] {
+      if (disposed_) return;
+      data_sink_->Success(eventData);
+    });
   }
 
-  int AudioPlayer::getLoopMode() {
+  int getLoopMode() {
     if (mediaPlayer.IsLoopingEnabled()) {
       // one
       return 1;
@@ -650,12 +1018,12 @@ public:
     }
   }
 
-  int AudioPlayer::getShuffleMode() {
+  int getShuffleMode() {
     // TODO(bdlukaa): playlists
     return 0;
   }
 
-  flutter::EncodableMap AudioPlayer::collectIcyMetadata() {
+  flutter::EncodableMap collectIcyMetadata() {
     auto icyData = flutter::EncodableMap();
 
     // TODO: Icy Metadata
@@ -670,7 +1038,7 @@ public:
     return num;
   }
 
-  void AudioPlayer::seekToItem(uint32_t index) {
+  void seekToItem(uint32_t index) {
     if (index >= mediaPlaybackList.Items().Size()) {
       return;
     }
@@ -684,14 +1052,14 @@ public:
     broadcastState();
   }
 
-  void AudioPlayer::seekToPosition(int64_t microseconds) {
+  void seekToPosition(int64_t microseconds) {
     if(disposed_) return;
     mediaPlayer.Position(TimeSpan(std::chrono::microseconds(microseconds)));
 
     broadcastState();
   }
 
-  void AudioPlayer::setShuffleOrder(const flutter::EncodableMap& source) {
+  void setShuffleOrder(const flutter::EncodableMap& source) {
     const std::string* type = std::get_if<std::string>(ValueOrNull(source, "type"));
     // const std::string* id = std::get_if<std::string>(ValueOrNull(source, "id"));
 

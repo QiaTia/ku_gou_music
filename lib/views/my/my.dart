@@ -489,14 +489,15 @@ class _MyScreenState extends State<MyScreen> {
   }
 
   void _openPlaylistDetail(PlaylistItemStruct item, String heroTag) {
-    if (item.global_collection_id.isEmpty) {
+    final id = item.detailId;
+    if (id.isEmpty) {
       Get.snackbar('提示'.tr, '歌单信息不完整，暂时无法打开'.tr);
       return;
     }
     Get.toNamed(
       '/playlist/detail',
       arguments: {
-        'id': item.global_collection_id,
+        'id': id,
         'name': item.name,
         'pic': item.pic,
         'heroTag': heroTag,

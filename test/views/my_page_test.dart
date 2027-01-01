@@ -84,6 +84,7 @@ class _FakeUserAdapter implements HttpClientAdapter {
               'name': '收藏的歌单A',
               'list_create_userid': 999,
               'global_collection_id': 'collection_col_1',
+              'list_create_gid': 'collection_3_999_42_0',
               'count': 15,
               'pic': '',
             },
@@ -296,6 +297,72 @@ void main() {
       await tester.tap(find.text('我关注的好友'));
       await tester.pumpAndSettle();
       expect(find.text('好友小明'), findsOneWidget);
+    });
+
+    testWidgets('收藏的歌单打开详情时优先使用原歌单 list_create_gid', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      trapOverflows(tester);
+
+      userInstance.onLogin({
+        'token': 'test-token',
+        'userid': 888,
+        'nickname': '登录昵称',
+        'pic': '',
+      });
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: const MyScreen(),
+          getPages: [
+            GetPage(
+              name: '/playlist/detail',
+              page: () => Text('detail:${Get.arguments?['id']}'),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('我收藏的歌单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('收藏的歌单A'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('detail:collection_3_999_42_0'), findsOneWidget);
+    });
+
+    testWidgets('自建歌单无 list_create_gid 时回退 global_collection_id 打开', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      trapOverflows(tester);
+
+      userInstance.onLogin({
+        'token': 'test-token',
+        'userid': 888,
+        'nickname': '登录昵称',
+        'pic': '',
+      });
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: const MyScreen(),
+          getPages: [
+            GetPage(
+              name: '/playlist/detail',
+              page: () => Text('detail:${Get.arguments?['id']}'),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('我的自建歌单'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('detail:collection_1_100_0'), findsOneWidget);
     });
 
     testWidgets('超过 8 首喜欢单曲支持展开更多/收起', (tester) async {

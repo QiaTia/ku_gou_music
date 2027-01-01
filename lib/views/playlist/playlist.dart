@@ -18,14 +18,16 @@ import 'playlist_download.dart';
 Future<void> collectSongToLike(SongItemStruct song) async {
   try {
     final res = await getUserPlaylist(page: 1, pagesize: 100);
-    final list = res.body?['data']?['list'];
-    if (list is! List) {
-      throw Exception(res.body?['msg'] ?? '获取歌单失败'.tr);
+    final body = res.body;
+    if (body == null || body['status'] != 1) {
+      throw Exception(body?['msg'] ?? '获取歌单失败'.tr);
     }
+    final list = parseUserPlaylistItems(body);
     Map<String, dynamic>? like;
     for (final item in list) {
-      if (item is Map && item['name']?.toString() == '我喜欢'.tr) {
-        like = Map<String, dynamic>.from(item);
+      // 服务端歌单名固定为中文「我喜欢」，不能使用本地化后的文案比较
+      if (item['name']?.toString() == '我喜欢') {
+        like = item;
         break;
       }
     }
@@ -37,8 +39,8 @@ Future<void> collectSongToLike(SongItemStruct song) async {
       );
       return;
     }
-    final listid = like['listid'];
-    if (listid is! int) {
+    final listid = parseIntOrNull(like['listid']);
+    if (listid == null || listid <= 0) {
       Get.snackbar(
         '提示'.tr,
         '「我喜欢」歌单信息异常'.tr,

@@ -18,6 +18,14 @@ String stripHtmlTags(String input) {
   return input.replaceAll(RegExp(r'<[^>]*>'), '');
 }
 
+/// 将接口返回的整数 / 数字 / 数字字符串解析为 int，无法解析时返回 null
+int? parseIntOrNull(dynamic value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value.trim());
+  return null;
+}
+
 /// 格式化秒数为 mm:ss
 String formatDuration(int seconds) {
   final m = seconds ~/ 60;

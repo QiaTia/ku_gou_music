@@ -82,7 +82,8 @@ dependency_overrides:
     path: third_party/media_kit_video
   media_kit_native_event_loop:
     path: third_party/media_kit_native_event_loop
-  # 本地补丁：新增音频输出设备枚举与按播放器切换（MediaPlayer.AudioDevice）
+  # 本地补丁：基于上游 0.2.4，新增音频输出设备枚举与按播放器切换（MediaPlayer.AudioDevice），
+  # 并修复中文/非 ASCII 路径（如 OneDrive 重定向的“文档”目录）本地缓存文件与 data: 占位源无法播放
   just_audio_windows:
     path: third_party/just_audio_windows
 

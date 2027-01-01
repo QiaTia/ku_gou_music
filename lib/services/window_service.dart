@@ -76,6 +76,8 @@ class WindowService with WindowListener {
         windowButtonVisibility: false,
       );
       await windowManager.waitUntilReadyToShow(options, () {});
+      // 在首次 show 前居中，避免 Runner 默认创建的 (10, 10) 左上角位置
+      await _centerWindow();
       await windowManager.show();
       await windowManager.focus();
     } else {
@@ -110,6 +112,16 @@ class WindowService with WindowListener {
       unawaited(_setupTray(customTrayMenu: _customTrayMenu));
       _minimizeToTray = settings.values['minimizeToTray'] == 'on';
     });
+  }
+
+  /// 将主窗口移动到当前显示器可见区域中央（Windows 启动时以鼠标所在显示器为准，
+  /// 失败不影响启动）
+  Future<void> _centerWindow() async {
+    try {
+      await windowManager.center();
+    } catch (e) {
+      debugPrint('窗口居中失败: $e');
+    }
   }
 
   /// 绑定播放状态监听，实时刷新原生托盘菜单中的歌曲信息与播放/暂停文案。

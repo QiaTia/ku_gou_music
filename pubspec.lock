@@ -737,7 +737,7 @@ packages:
       path: "third_party/just_audio_windows"
       relative: true
     source: path
-    version: "0.2.3"
+    version: "0.2.4"
   layout:
     dependency: "direct main"
     description:

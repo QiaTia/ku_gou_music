@@ -37,6 +37,26 @@ Future<ResponseOptions<Map<String, dynamic>>> getUserPlaylist({
   );
 }
 
+/// 从 /v7/get_all_list（/user/playlist）响应体提取歌单列表
+///
+/// 真实接口字段为 `data.info`，兼容旧字段 `data.list`；
+/// 若 `info` 为空列表也会尝试回退到 `list`。非 Map 元素会被忽略。
+List<Map<String, dynamic>> parseUserPlaylistItems(
+  Map<String, dynamic>? body,
+) {
+  final data = body?['data'];
+  if (data is! Map) return const [];
+  dynamic raw = data['info'];
+  if (raw is! List || raw.isEmpty) {
+    raw = data['list'];
+  }
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map>()
+      .map((e) => Map<String, dynamic>.from(e))
+      .toList();
+}
+
 /// 获取用户详情
 Future<UserInfo> getUserDetail() async {
   final userid = userInstance.userid;

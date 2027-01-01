@@ -49,11 +49,16 @@ class PlaylistItemStruct {
     this.authorName = '',
   });
 
+  /// 实际用于打开歌单详情的 gid
+  ///
+  /// 收藏的歌单其 `global_collection_id` 可能为空或指向自身收藏副本，
+  /// 无法被曲目接口识别；与 MoeKoe 一致，优先用原歌单 `list_create_gid`
+  String get detailId =>
+      list_create_gid.isNotEmpty ? list_create_gid : global_collection_id;
+
   factory PlaylistItemStruct.fromJson(Map<String, dynamic> json) {
     final rawAlbumId = json['albumid'];
-    final albumid = rawAlbumId is num
-        ? rawAlbumId.toInt()
-        : int.tryParse('${rawAlbumId ?? ''}') ?? 0;
+    final albumid = parseIntOrNull(rawAlbumId) ?? 0;
     var authorName = json['singername']?.toString() ?? '';
     final authors = json['authors'];
     if (authors is List && authors.isNotEmpty && authors.first is Map) {
@@ -351,10 +356,10 @@ class MyPlaylistController extends GetxController {
       userPlaylists.value =
           items
               .where(
-                (p) => p.list_create_userid == userid || p.name == '我喜欢'.tr,
+                (p) => p.list_create_userid == userid || p.name == '我喜欢',
               )
               .toList()
-            ..sort((a, b) => a.name == '我喜欢'.tr ? -1 : 0);
+            ..sort((a, b) => a.name == '我喜欢' ? -1 : 0);
 
       collectedPlaylists.value = items
           .where((p) => p.list_create_userid != userid && !p.has_authors)

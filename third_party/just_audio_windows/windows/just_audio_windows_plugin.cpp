@@ -18,6 +18,7 @@
 #include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Media.Devices.h>
 
+#include "platform_thread.hpp"
 #include "player.hpp"
 
 using flutter::EncodableMap;
@@ -27,6 +28,11 @@ namespace {
 
 // static std::unordered_map<std::string, AudioPlayer> players;
 std::vector<std::unique_ptr<AudioPlayer>> players_;
+
+// Marshals WinRT event callbacks onto the platform thread. Shared by every
+// player, and destroyed after all of them (see ~JustAudioWindowsPlugin) so a
+// player can never outlive the dispatcher it posts to.
+std::shared_ptr<PlatformThreadDispatcher> dispatcher_;
 
 // 音频输出设备（供 ku_gou_music/audio_output 通道使用）
 std::map<std::string, winrt::Windows::Devices::Enumeration::DeviceInformation>
@@ -82,8 +88,9 @@ std::string QueryDefaultAudioRenderId() {
     try {
       winrt::init_apartment(winrt::apartment_type::multi_threaded);
       id = winrt::to_string(
-          winrt::Windows::Media::Devices::MediaDevice::GetDefaultAudioRenderId(
-              winrt::Windows::Media::Devices::AudioDeviceRole::Default));
+          winrt::Windows::Media::Devices::MediaDevice::
+              GetDefaultAudioRenderId(
+                  winrt::Windows::Media::Devices::AudioDeviceRole::Default));
     } catch (...) {
     }
   });
@@ -176,6 +183,8 @@ void JustAudioWindowsPlugin::RegisterWithRegistrar(
           registrar->messenger(), "com.ryanheise.just_audio.methods",
           &flutter::StandardMethodCodec::GetInstance());
 
+  dispatcher_ = std::make_shared<PlatformThreadDispatcher>();
+
   auto plugin = std::make_unique<JustAudioWindowsPlugin>();
 
   channel->SetMethodCallHandler(
@@ -225,7 +234,21 @@ void JustAudioWindowsPlugin::RegisterWithRegistrar(
 
 JustAudioWindowsPlugin::JustAudioWindowsPlugin() {}
 
-JustAudioWindowsPlugin::~JustAudioWindowsPlugin() {}
+JustAudioWindowsPlugin::~JustAudioWindowsPlugin() {
+  // players_ has static storage, so without this the players are destroyed at
+  // process exit — after the plugin and after the dispatcher they post to. Tear
+  // them down here instead, while the dispatcher is still alive, then release it.
+  // The plugin is destroyed as the engine shuts down, when the messenger can no
+  // longer take calls, so the players must not unregister their channels.
+  for (auto& player : players_) {
+    player->DisposeForEngineShutdown();
+  }
+  players_.clear();
+  CleanupMaterializedDataUris();
+  audio_output_devices_.clear();
+  preferred_audio_output_id_.clear();
+  dispatcher_.reset();
+}
 
 void JustAudioWindowsPlugin::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue> &method_call,
@@ -238,7 +261,7 @@ void JustAudioWindowsPlugin::HandleMethodCall(
       if (!id) {
         return result->Error("argument_error", "id argument missing");
       }
-      auto player = std::make_unique<AudioPlayer>(*id, messenger);
+      auto player = std::make_unique<AudioPlayer>(*id, messenger, dispatcher_);
       if (!preferred_audio_output_id_.empty()) {
         auto device_it = audio_output_devices_.find(preferred_audio_output_id_);
         if (device_it != audio_output_devices_.end()) {

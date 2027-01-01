@@ -165,6 +165,9 @@ class PlaylistModel {
   /// 收藏数量
   final int? collectcount;
 
+  /// 歌单歌曲数量（/v7/get_all_list 返回的 count）
+  final int? songCount;
+
   /// 报告信息
   final String? reportInfo;
 
@@ -198,6 +201,12 @@ class PlaylistModel {
   /// SUID (可能是用户 ID)
   final int? suid;
 
+  /// 用户歌单 ID（/v7/get_all_list 返回的 listid，增删歌单歌曲时使用）
+  final int? listId;
+
+  /// 歌单创建者 userid（/v7/get_all_list 返回的 list_create_userid）
+  final int? listCreateUserid;
+
   PlaylistModel({
     this.sync,
     this.specialid,
@@ -215,6 +224,7 @@ class PlaylistModel {
     this.show,
     this.collectType,
     this.collectcount,
+    this.songCount,
     this.reportInfo,
     this.specialname,
     this.imgurl,
@@ -226,6 +236,8 @@ class PlaylistModel {
     this.globalCollectionId,
     this.intro,
     this.suid,
+    this.listId,
+    this.listCreateUserid,
   });
 
   factory PlaylistModel.fromJson(Map<String, dynamic> json) {
@@ -253,7 +265,8 @@ class PlaylistModel {
       nickname: (json['nickname'] ?? json['list_create_username']) as String?,
       show: json['show'] as String?,
       collectType: json['collectType'] as int?,
-      collectcount: json['collectcount'] as int?,
+      collectcount: parseIntOrNull(json['collectcount']),
+      songCount: parseIntOrNull(json['count']),
       reportInfo: json['reportInfo'] as String?,
       specialname: (json['specialname'] ?? json['name']) as String?,
       imgurl: json['imgurl'] as String?,
@@ -264,7 +277,9 @@ class PlaylistModel {
       publishtime: json['publishtime'] as String?,
       globalCollectionId: json['global_collection_id'] as String?,
       intro: json['intro'] as String?,
-      suid: json['suid'] as int?,
+      suid: parseIntOrNull(json['suid']),
+      listId: parseIntOrNull(json['listid']),
+      listCreateUserid: parseIntOrNull(json['list_create_userid']),
     );
   }
 }
