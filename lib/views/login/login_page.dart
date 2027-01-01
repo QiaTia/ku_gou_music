@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'password_login.dart';
@@ -31,7 +32,7 @@ class _LoginPageState extends State<LoginPage> {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final isDark = theme.brightness == Brightness.dark;
-    final isWide = MediaQuery.sizeOf(context).width >= 860;
+    final isWide = AppLayout.useWideLayout(context, minWidth: 860);
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
@@ -307,7 +308,7 @@ class _LoginPageState extends State<LoginPage> {
   Widget _buildFormPanel(BuildContext context) {
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
-    final isCompact = MediaQuery.sizeOf(context).width < 860;
+    final isCompact = !AppLayout.useWideLayout(context, minWidth: 860);
 
     return Padding(
       padding: EdgeInsets.symmetric(

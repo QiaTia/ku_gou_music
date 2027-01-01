@@ -280,6 +280,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('手机横屏 844x390：单行头部、横向推荐卡与紧凑留白，无溢出', (tester) async {
+    await pumpHome(tester, size: const Size(844, 390));
+
+    expect(find.byType(HomeTopPage), findsOneWidget);
+    expect(find.text('推荐歌曲'), findsOneWidget);
+    expect(find.text('推荐歌单'), findsOneWidget);
+
+    // 横屏底部使用移动壳层留白而非桌面播放条留白
+    final scrollView = tester.widget<SingleChildScrollView>(
+      find.byType(SingleChildScrollView).first,
+    );
+    final bottomPadding = (scrollView.padding as EdgeInsets).bottom;
+    expect(bottomPadding, lessThan(108));
+
+    // 滚动到底部确认歌单区可完整访问
+    await tester.drag(
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, -1200),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('精选歌单'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('桌面端歌曲操作菜单立即弹出且不被底部播放栏遮挡，队列操作即时反馈', (tester) async {
     Get.put(SongCacheService());
     Get.put(AudioService());

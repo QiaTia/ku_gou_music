@@ -125,6 +125,14 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('手机横屏 844x390：左右分栏并支持矮屏滚动，无溢出', (tester) async {
+      await pumpPlayerAt(tester, const Size(844, 390));
+
+      expect(find.text('歌词'), findsWidgets);
+      expect(find.text('淡香拂云'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('手机端展开播放列表自动定位到当前播放歌曲', (tester) async {
       final audio = Get.find<AudioService>();
       final songs = List.generate(30, (i) => _song('h_q$i', '队列歌曲$i'));

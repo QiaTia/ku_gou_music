@@ -21,6 +21,7 @@ import 'services/window_service.dart';
 import 'widgets/desktop_title_bar.dart';
 import 'views/home/pc/layout/layout.dart';
 import 'store/user.dart';
+import 'utils/layout.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'services/app_log_service.dart';
 import 'services/audio_output_service.dart';
@@ -279,10 +280,10 @@ class MyApp extends StatelessWidget {
               return wrapped;
             },
             // 在 MaterialApp 内读取 MediaQuery，窗口缩放/旋转时可正确重建壳层
+            // 手机横屏、平板竖屏使用移动壳层；桌面与平板横屏使用 PC 壳层
             home: Builder(
               builder: (context) {
-                final size = MediaQuery.sizeOf(context);
-                return size.width < size.height
+                return AppLayout.useMobileShell(context)
                     ? const MobileLayoutPage()
                     : const HomePage();
               },

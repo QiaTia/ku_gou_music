@@ -5,6 +5,7 @@ import 'package:ku_gou_music/api/playlist/track.dart';
 import 'package:ku_gou_music/api/user/user.dart';
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
@@ -857,8 +858,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final width = MediaQuery.sizeOf(context).width;
-    final isWide = width >= 800;
+    final isWide = AppLayout.useWideLayout(context, minWidth: 800);
     final topInset = MediaQuery.paddingOf(context).top;
 
     return Scaffold(
@@ -871,7 +871,12 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
           SliverAppBar(
             pinned: true,
             automaticallyImplyLeading: false,
-            expandedHeight: isWide ? 292.0 : 228.0 + topInset,
+            expandedHeight: isWide
+                ? 292.0
+                : (AppLayout.isPhoneLandscape(context)
+                          ? AppLayout.phoneLandscapeHeaderHeight
+                          : 228.0) +
+                      topInset,
             backgroundColor: theme.scaffoldBackgroundColor,
             surfaceTintColor: Colors.transparent,
             elevation: 0,

@@ -11,7 +11,9 @@ import 'package:ku_gou_music/views/home/pc/home/home_recommend_cards.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';
 import 'package:ku_gou_music/views/home/pc/ranking/ranking.controller.dart';
+import 'package:ku_gou_music/views/home/pc/ranking/ranking_layout.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/views/playlist/playlist.dart'
     show collectSongToLike;
 import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
@@ -122,10 +124,15 @@ class _HomePageState extends State<HomeTopPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final width = MediaQuery.sizeOf(context).width;
-    final isCompact = width < 640;
-    final bottomInset = isCompact
-        ? 108 + MediaQuery.paddingOf(context).bottom
-        : BottomControl.reservedBottomHeight(context) + 16;
+    final isPhoneLandscape = AppLayout.isPhoneLandscape(context);
+    final isCompact = width < 640 || isPhoneLandscape;
+    final bottomInset = AppLayout.useMobileShell(context)
+        ? (isPhoneLandscape
+              ? DiscoverLayout.bottomInset(context)
+              : 108 + MediaQuery.paddingOf(context).bottom)
+        : (width < 640
+              ? 108 + MediaQuery.paddingOf(context).bottom
+              : BottomControl.reservedBottomHeight(context) + 16);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -133,6 +140,7 @@ class _HomePageState extends State<HomeTopPage> {
         bottom: false,
         child: Column(
           children: [
+            // 手机横屏保持单行头部，避免双行头部挤占本就有限的垂直空间
             _buildHeader(context, isCompact),
             Expanded(
               child: RefreshIndicator(
@@ -202,6 +210,40 @@ class _HomePageState extends State<HomeTopPage> {
         color: onSurface.withValues(alpha: 0.75),
       ),
     );
+
+    if (AppLayout.isPhoneLandscape(context)) {
+      // 手机横屏：单行同时容纳问候语、搜索框与操作按钮，搜索框自适应剩余宽度
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 8),
+        child: Row(
+          children: [
+            Text(
+              _greeting(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: onSurface,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: SizedBox(
+                height: 40,
+                child: TitleSearchField(
+                  key: const ValueKey('homeSearchField'),
+                  hintText: '搜索歌曲'.tr,
+                  width: double.infinity,
+                ),
+              ),
+            ),
+            refreshButton,
+            settingsButton,
+          ],
+        ),
+      );
+    }
 
     if (isCompact) {
       return Padding(
@@ -556,7 +598,9 @@ class _HomePageState extends State<HomeTopPage> {
     Offset? position,
   }) async {
     final item = controller.songToItem(song);
-    final isCompact = MediaQuery.sizeOf(context).width < 640;
+    final isCompact =
+        MediaQuery.sizeOf(context).width < 640 ||
+        AppLayout.isPhoneLandscape(context);
 
     final actions = <(String, IconData, String)>[
       ('play', Icons.play_arrow_rounded, '立即播放'.tr),
@@ -835,7 +879,9 @@ class _SongCardState extends State<_SongCard> {
     final primary = theme.colorScheme.primary;
     final onSurface = theme.colorScheme.onSurface;
     final isDark = theme.brightness == Brightness.dark;
-    final isCompact = MediaQuery.sizeOf(context).width < 640;
+    final isCompact =
+        MediaQuery.sizeOf(context).width < 640 ||
+        AppLayout.isPhoneLandscape(context);
     final coverSize = (isCompact ? 62.0 : 68.0) - 16;
 
     return MouseRegion(

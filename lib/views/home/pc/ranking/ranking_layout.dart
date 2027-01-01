@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 
 /// 发现页的响应式与共享视觉规范
@@ -9,9 +10,13 @@ import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 class DiscoverLayout {
   static const double compactBreakpoint = 600;
 
-  /// 移动端悬浮 TabBar 自身高度（MobileLayoutPage 中为 84）
+  /// 移动端悬浮 TabBar 自身高度（MobileLayoutPage 竖屏中为 84）
   static const double mobileTabBarHeight = 84;
   static const double mobileBottomInset = 104;
+
+  /// 手机横屏无底部 TabBar，内容仅保留的呼吸留白
+  /// （iOS 横屏 Home Indicator 位于侧边，paddingOf.bottom 恒为 0，属预期）
+  static const double phoneLandscapeBottomGap = 24;
 
   /// 桌面端悬浮底栏播放条高 80 + 底部安全间距 + 呼吸空间
   static const double desktopBottomInset = 116;
@@ -19,12 +24,25 @@ class DiscoverLayout {
   static const double panelRadius = 16;
   static const double cardRadius = 14;
 
+  /// 是否使用紧凑间距：
+  /// - 窄宽屏（< 600）沿用原逻辑；
+  /// - 手机横屏按移动紧凑样式渲染，避免按桌面宽度展示导致内容被挤压/裁切。
   static bool isCompact(BuildContext context) =>
-      MediaQuery.sizeOf(context).width < compactBreakpoint;
+      MediaQuery.sizeOf(context).width < compactBreakpoint ||
+      AppLayout.isPhoneLandscape(context);
 
-  static double bottomInset(BuildContext context) => isCompact(context)
-      ? mobileBottomInset
-      : BottomControl.reservedBottomHeight(context) + 12;
+  /// 内容底部留白：按实际壳层与方向计算，避免被底部 TabBar/播放栏遮挡
+  static double bottomInset(BuildContext context) {
+    if (AppLayout.useMobileShell(context)) {
+      if (AppLayout.isPhoneLandscape(context)) {
+        return phoneLandscapeBottomGap + MediaQuery.paddingOf(context).bottom;
+      }
+      return mobileBottomInset;
+    }
+    return isCompact(context)
+        ? mobileBottomInset
+        : BottomControl.reservedBottomHeight(context) + 12;
+  }
 
   static EdgeInsets contentPadding(BuildContext context) => isCompact(context)
       ? const EdgeInsets.fromLTRB(14, 10, 14, 12)

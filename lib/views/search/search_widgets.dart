@@ -148,7 +148,9 @@ class _SongListItemState extends State<_SongListItem> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final onSurface = scheme.onSurface;
-    final isCompact = MediaQuery.sizeOf(context).width < 640;
+    final isCompact =
+        MediaQuery.sizeOf(context).width < 640 ||
+        AppLayout.isPhoneLandscape(context);
 
     final actions = <(String, IconData, String)>[
       ('play', Icons.play_arrow_rounded, '立即播放'.tr),
@@ -1004,7 +1006,7 @@ class _AlbumCard extends StatelessWidget {
 /// 打开专辑歌曲弹窗（桌面居中对话框，移动端底部弹窗）
 void showSearchAlbumDialog(BuildContext context, SearchAlbumInfo album) {
   final width = MediaQuery.sizeOf(context).width;
-  if (width < 640) {
+  if (width < 640 || AppLayout.isPhoneLandscape(context)) {
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,

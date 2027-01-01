@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 
 import 'home.controller.dart';
@@ -82,7 +83,11 @@ class HomeRecommendCards extends StatelessWidget {
               : null;
           return LayoutBuilder(
             builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 900;
+              // 手机横屏横向空间充足但高度有限，优先使用三卡并排的矮版布局
+              final isWide =
+                  constraints.maxWidth >= 900 ||
+                  (AppLayout.isPhoneLandscape(context) &&
+                      constraints.maxWidth >= 680);
               if (isWide) {
                 return SizedBox(
                   height: 172,

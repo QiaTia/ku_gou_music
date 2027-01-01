@@ -748,6 +748,30 @@ void main() {
     await _flushCacheTimers(tester);
   });
 
+  testWidgets('手机横屏 844x390 下各分类 Tab 自适应布局无溢出', (tester) async {
+    adapter.richMode = true;
+    final router = await pumpSearchApp(tester, theme: ThemeData.dark());
+    router.navigateTo('/search', {'initialKeyword': '周'});
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpAndSettle();
+
+    for (final tab in ['单曲', '歌单', '专辑', 'MV', '歌手']) {
+      final tabFinder = find.text(tab).first;
+      await tester.ensureVisible(tabFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(tabFinder);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '$tab 在手机横屏下溢出');
+    }
+    expect(tester.takeException(), isNull);
+    await _flushCacheTimers(tester);
+  });
+
   testWidgets('320/360/420 窄窗口下输入框提示单行不裁切且 6 个分类 Tab 完整可见可点', (tester) async {
     adapter.richMode = true;
     final router = await pumpSearchApp(tester, theme: ThemeData.dark());

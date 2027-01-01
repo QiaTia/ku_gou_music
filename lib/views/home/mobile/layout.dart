@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/store/user.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/views/home/mobile/widgets/liquid_glass_bottom_bar.dart';
 import 'package:ku_gou_music/views/home/pc/router/config.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
@@ -54,6 +55,7 @@ class _MobileLayoutPageState extends State<MobileLayoutPage> {
   @override
   Widget build(BuildContext context) {
     final routerController = Get.find<LocalRouterController>();
+    final isLandscape = AppLayout.isPhoneLandscape(context);
 
     return PopScope(
       canPop: false,
@@ -76,9 +78,50 @@ class _MobileLayoutPageState extends State<MobileLayoutPage> {
         }
       },
       child: Scaffold(
-        extendBody: true,
-        body: const LocalRouter(),
-        bottomNavigationBar: _buildBottomSheet(context, routerController),
+        // 横屏时使用左侧导航栏，内容区不再延伸到导航栏下方
+        extendBody: !isLandscape,
+        body: isLandscape
+            ? Row(
+                children: [
+                  _buildLandscapeRail(context, routerController),
+                  const Expanded(child: LocalRouter()),
+                ],
+              )
+            : const LocalRouter(),
+        bottomNavigationBar: isLandscape
+            ? null
+            : _buildBottomSheet(context, routerController),
+      ),
+    );
+  }
+
+  void _handleTabTap(int tapIndex, LocalRouterController routerController) {
+    // 我的（末位 Tab）需要登录态
+    if (tapIndex == 3 && userInstance.token.isEmpty) {
+      Get.toNamed('/login');
+      return;
+    }
+    routerController.navigateTo(_tabPaths[tapIndex]);
+  }
+
+  /// 手机横屏左侧导航栏（替代底部 TabBar，释放垂直空间）
+  Widget _buildLandscapeRail(
+    BuildContext context,
+    LocalRouterController routerController,
+  ) {
+    return SafeArea(
+      right: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+        child: Obx(() {
+          final index = _tabPaths.indexOf(routerController.currentRoute);
+          final currentIndex = index < 0 ? 0 : index;
+          return LiquidGlassNavigationRail(
+            currentIndex: currentIndex,
+            musicController: musicController,
+            onTap: (tapIndex) => _handleTabTap(tapIndex, routerController),
+          );
+        }),
       ),
     );
   }
@@ -100,14 +143,7 @@ class _MobileLayoutPageState extends State<MobileLayoutPage> {
           return LiquidGlassBottomBar(
             currentIndex: currentIndex,
             musicController: musicController,
-            onTap: (tapIndex) {
-              // 我的（末位 Tab）需要登录态
-              if (tapIndex == 3 && userInstance.token.isEmpty) {
-                Get.toNamed('/login');
-                return;
-              }
-              routerController.navigateTo(_tabPaths[tapIndex]);
-            },
+            onTap: (tapIndex) => _handleTabTap(tapIndex, routerController),
           );
         }),
       ),

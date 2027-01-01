@@ -878,10 +878,8 @@ class _BottomEditBar extends StatelessWidget {
           isCompact ? 12 : 24,
           0,
           isCompact ? 12 : 24,
-          // 桌面壳层内容延伸到悬浮播放条下方，需让出播放条与安全间距避免遮挡删除按钮
-          isCompact
-              ? DiscoverLayout.mobileTabBarHeight + 8
-              : DiscoverLayout.bottomInset(context),
+          // 按实际壳层/方向避让底部导航或桌面播放条，避免遮挡删除按钮
+          DiscoverLayout.bottomInset(context),
         ),
         child: SafeArea(
           top: false,

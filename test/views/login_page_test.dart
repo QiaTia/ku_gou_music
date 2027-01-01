@@ -309,6 +309,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('手机横屏 915x412 保持单卡片移动布局且无溢出', (tester) async {
+    tester.view.physicalSize = const Size(915, 412);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(buildApp());
+    await _pumpFrames(tester);
+
+    // 手机横屏即使宽度 >= 860 也不使用双栏宽版
+    expect(find.text('KuGou Music'), findsOneWidget);
+    expect(find.text('欢迎回来'), findsOneWidget);
+    expect(find.text('让好音乐陪伴每一刻'), findsNothing);
+    expect(find.byType(PhoneLogin), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpFrames(tester, 5);
+  });
+
   testWidgets('窄桌面窗口 800x600 回退单卡片布局且品牌名唯一', (tester) async {
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1.0;

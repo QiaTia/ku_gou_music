@@ -477,9 +477,7 @@ class _MyScreenState extends State<MyScreen> {
   Widget _emptyCategorySliver(BuildContext context, {required IconData icon}) {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.only(
-          bottom: DiscoverLayout.mobileBottomInset,
-        ),
+        padding: EdgeInsets.only(bottom: DiscoverLayout.bottomInset(context)),
         child: SizedBox(
           height: 280,
           child: DiscoverStateView(icon: icon, title: '这里什么都还没有'.tr),

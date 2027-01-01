@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/artist/artist.controller.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
@@ -49,7 +50,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
     final controller = _controller;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final width = MediaQuery.of(context).size.width;
-    final isWide = width > 800;
+    final isWide = AppLayout.useWideLayout(context, minWidth: 800);
 
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF17181C) : const Color(0xFFF7F8FA),
@@ -58,8 +59,12 @@ class _ArtistScreenState extends State<ArtistScreen> {
           return [
             SliverAppBar(
               pinned: true,
-              // 移动端用接近方形的封面高度（对齐 PlaylistScreen），PC 端横幅
-              expandedHeight: isWide ? 240.0 : width * 0.86,
+              // 移动作方形封面高度（对齐 PlaylistScreen）；手机横屏限制高度避免首屏被封面占满
+              expandedHeight: isWide
+                  ? 240.0
+                  : (AppLayout.isPhoneLandscape(context)
+                        ? AppLayout.phoneLandscapeHeaderHeight
+                        : width * 0.86),
               collapsedHeight: kToolbarHeight,
               backgroundColor: isDark ? const Color(0xFF221A1B) : const Color(0xFF5C4033),
               // 页面由 Get.toNamed 推到根导航器，直接 Get.back() 返回；
@@ -394,7 +399,7 @@ class _SortBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final isWide = MediaQuery.of(context).size.width > 800;
+    final isWide = AppLayout.useWideLayout(context, minWidth: 800);
 
     return Container(
       padding: EdgeInsets.fromLTRB(isWide ? 20 : 12, 10, isWide ? 20 : 12, 10),
@@ -526,7 +531,7 @@ class _SongRow extends StatelessWidget {
         isDark ? Colors.white.withValues(alpha: 0.88) : const Color(0xFF2B2B2B);
     final subColor =
         isDark ? Colors.white.withValues(alpha: 0.5) : Colors.grey;
-    final isWide = MediaQuery.of(context).size.width > 800;
+    final isWide = AppLayout.useWideLayout(context, minWidth: 800);
     final hPadding = isWide ? 20.0 : 12.0;
     final coverSize = isWide ? 44.0 : 40.0;
 

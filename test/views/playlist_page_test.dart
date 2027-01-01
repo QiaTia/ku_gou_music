@@ -240,6 +240,20 @@ void main() {
     expect(parsed.is_hq, isTrue);
   });
 
+  testWidgets('手机横屏 844x390：保持移动端歌单头部与列表且无溢出', (tester) async {
+    await pumpPlaylist(tester, const Size(844, 390));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('测试精选歌单'), findsWidgets);
+    // 横屏高度有限，滚动后移动端操作区与列表应正常构建
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('播放全部'), findsWidgets);
+    // 手机横屏使用移动端单行列表（更多按钮为竖向图标）而非桌面宽版表格
+    expect(find.byIcon(Icons.more_vert_rounded), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('PC 宽屏：分页自动拉全、专辑与时间列正确、重建不重复清空', (tester) async {
     await pumpPlaylist(tester, const Size(1280, 800));
 

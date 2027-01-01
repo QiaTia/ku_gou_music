@@ -12,6 +12,7 @@ import 'package:ku_gou_music/models/search/search_complex_response.dart';
 import 'package:ku_gou_music/models/search/search_mv_info.dart';
 import 'package:ku_gou_music/models/search/search_song_info.dart';
 import 'package:ku_gou_music/services/play_history_service.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/utils/utils.dart';
 import 'package:ku_gou_music/views/home/pc/layout/bottom_control.dart';
 import 'package:ku_gou_music/views/home/pc/layout/title_bar.dart';

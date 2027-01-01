@@ -235,6 +235,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('手机横屏 844x390 设置页保持移动端顶部分组 Tab 且无溢出', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const GetMaterialApp(home: SettingsPage()));
+    await _pumpFrames(tester, 6);
+
+    expect(find.byKey(const ValueKey('settingsBackButton')), findsOneWidget);
+    expect(find.text('界面'), findsWidgets);
+    expect(find.text('语言'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('系统').first);
+    await _pumpFrames(tester, 8);
+    expect(find.text('禁用GPU加速(重启生效)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('小屏自动收起侧栏为图标栏，支持手动展开与跨断点自动恢复', (tester) async {
     tester.view.physicalSize = const Size(900, 700);
     tester.view.devicePixelRatio = 1.0;

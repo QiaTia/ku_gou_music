@@ -9,6 +9,36 @@ import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 ///
 /// 参考样式：胶囊形磨砂玻璃底栏，内部选项卡为固定宽度（选中不会变宽），
 /// 右侧为当前播放歌曲的封面按钮（与播放页封面共享 Hero），与左侧选项卡垂直居中对齐。
+/// 液态玻璃通用装饰：白色渐变、描边与投影，底部 TabBar / 横屏导航栏 / 封面按钮共用
+BoxDecoration _glassBoxDecoration({double radius = 30, bool circle = false}) {
+  return BoxDecoration(
+    gradient: const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [Color(0x40FFFFFF), Color(0x1AFFFFFF)],
+    ),
+    // shape 为圆形时不能同时指定 borderRadius
+    shape: circle ? BoxShape.circle : BoxShape.rectangle,
+    borderRadius: circle ? null : BorderRadius.circular(radius),
+    border: Border.all(color: Colors.white.withValues(alpha: 0.32), width: 0.8),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: 0.12),
+        blurRadius: 20,
+        offset: const Offset(0, 8),
+      ),
+    ],
+  );
+}
+
+/// 导航项列表（getter 每次访问时求值，.tr 随当前语言动态翻译）
+List<_BarItem> _navItems() => [
+  _BarItem(icon: Icons.home, label: '首页'.tr),
+  _BarItem(icon: Icons.explore, label: '发现'.tr),
+  _BarItem(icon: Icons.history, label: '最近播放'.tr),
+  _BarItem(icon: Icons.playlist_play, label: '我的'.tr),
+];
+
 class LiquidGlassBottomBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -20,14 +50,6 @@ class LiquidGlassBottomBar extends StatelessWidget {
     required this.onTap,
     required this.musicController,
   });
-
-  // getter 每次访问时求值，.tr 随当前语言动态翻译
-  static List<_BarItem> get _items => [
-    _BarItem(icon: Icons.home, label: '首页'.tr),
-    _BarItem(icon: Icons.explore, label: '发现'.tr),
-    _BarItem(icon: Icons.history, label: '最近播放'.tr),
-    _BarItem(icon: Icons.playlist_play, label: '我的'.tr),
-  ];
 
   /// 单个选项卡的最大宽度（窄屏会按可用宽度收敛，避免溢出）
   static const double _maxItemWidth = 60.0;
@@ -49,7 +71,7 @@ class LiquidGlassBottomBar extends StatelessWidget {
     // 这里按可用宽度反推每项宽度（下限 46，保证图标 22 + 文字可容纳）。
     final available = MediaQuery.sizeOf(context).width;
     final pillChrome = _pillPadding * 2 + _gap + _albumCoverSize;
-    final itemWidth = ((available - pillChrome - 16) / _items.length)
+    final itemWidth = ((available - pillChrome - 16) / _navItems().length)
         .clamp(46.0, _maxItemWidth)
         .toDouble();
 
@@ -68,30 +90,12 @@ class LiquidGlassBottomBar extends StatelessWidget {
             child: Container(
               height: 66,
               padding: const EdgeInsets.symmetric(horizontal: _pillPadding),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x40FFFFFF), Color(0x1AFFFFFF)],
-                ),
-                borderRadius: BorderRadius.circular(34),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.32),
-                  width: 0.8,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.12),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
+              decoration: _glassBoxDecoration(radius: 34),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: List.generate(_items.length, (i) {
+                children: List.generate(_navItems().length, (i) {
                   return _BarItemWidget(
-                    item: _items[i],
+                    item: _navItems()[i],
                     isSelected: i == currentIndex,
                     activeBg: themeColor,
                     width: itemWidth,
@@ -111,10 +115,73 @@ class LiquidGlassBottomBar extends StatelessWidget {
   }
 }
 
+/// 移动端横屏左侧液态玻璃导航栏
+///
+/// 手机横屏高度有限，用左侧窄导航栏替代底部 TabBar，避免导航栏遮挡内容。
+class LiquidGlassNavigationRail extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+  final MusicController musicController;
+
+  const LiquidGlassNavigationRail({
+    super.key,
+    required this.currentIndex,
+    required this.onTap,
+    required this.musicController,
+  });
+
+  /// 导航栏本体宽度（含左右内边距）
+  static const double railWidth = 68;
+
+  @override
+  Widget build(BuildContext context) {
+    final themeColor = Theme.of(context).colorScheme.primary;
+    final items = _navItems();
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(30),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
+          width: railWidth,
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          decoration: _glassBoxDecoration(radius: 30),
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < items.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: _BarItemWidget(
+                            item: items[i],
+                            isSelected: i == currentIndex,
+                            activeBg: themeColor,
+                            width: 52,
+                            pillWidth: 44,
+                            onTap: () => onTap(i),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              _AlbumCoverButton(controller: musicController, size: 46),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _BarItem {
   final IconData icon;
   final String label;
-
   const _BarItem({required this.icon, required this.label});
 }
 
@@ -218,25 +285,7 @@ class _AlbumCoverButton extends StatelessWidget {
           width: size,
           height: size,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0x40FFFFFF), Color(0x1AFFFFFF)],
-            ),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.32),
-              width: 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.12),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+          decoration: _glassBoxDecoration(circle: true),
           child: Material(
             color: Colors.transparent,
             child: InkWell(

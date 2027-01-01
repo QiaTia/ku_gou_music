@@ -299,6 +299,38 @@ void main() {
       expect(find.text('好友小明'), findsOneWidget);
     });
 
+    testWidgets('手机横屏 844x390：资料区与分类 Tab 正常展示且无溢出', (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      trapOverflows(tester);
+
+      userInstance.onLogin({
+        'token': 'test-token',
+        'userid': 888,
+        'nickname': '登录昵称',
+        'pic': '',
+      });
+
+      await tester.pumpWidget(const GetMaterialApp(home: MyScreen()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('登录昵称'), findsWidgets);
+      // 横屏高度有限，先滚动到分类 Tab 区域再切换
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(0, -420),
+      );
+      await tester.pumpAndSettle();
+      final tabFinder = find.text('我收藏的歌单');
+      await tester.ensureVisible(tabFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(tabFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('收藏的歌单A'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('收藏的歌单打开详情时优先使用原歌单 list_create_gid', (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;

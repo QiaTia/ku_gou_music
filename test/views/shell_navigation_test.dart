@@ -10,6 +10,7 @@ import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/views/home/mobile/layout.dart';
+import 'package:ku_gou_music/views/home/mobile/widgets/liquid_glass_bottom_bar.dart';
 import 'package:ku_gou_music/views/home/pc/router/config.dart' as router_config;
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:ku_gou_music/views/search/search.dart';
@@ -154,6 +155,46 @@ void main() {
 
     Get.closeAllSnackbars();
     await _pumpFrames(tester, 10);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手机横屏使用移动壳层：左侧导航栏替代底部 TabBar，内容不被遮挡', (tester) async {
+    tester.view.physicalSize = const Size(800, 360);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        routes: router_config.appRoutes,
+        home: const MobileLayoutPage(),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    expect(find.text('mobile-home-tab'), findsOneWidget);
+    expect(find.byType(LiquidGlassNavigationRail), findsOneWidget);
+    expect(find.byType(LiquidGlassBottomBar), findsNothing);
+
+    // 内容区位于左侧导航栏右侧
+    final railRect = tester.getRect(find.byType(LiquidGlassNavigationRail));
+    final contentRect = tester.getRect(find.text('mobile-home-tab'));
+    expect(railRect.width, LiquidGlassNavigationRail.railWidth);
+    expect(railRect.top, greaterThanOrEqualTo(0));
+    expect(contentRect.left, greaterThanOrEqualTo(railRect.right));
+
+    // 点击左侧导航可切换 Tab
+    await tester.tap(find.text('发现'));
+    await _pumpFrames(tester);
+    expect(Get.find<LocalRouterController>().currentRoute, '/discover');
+    expect(find.text('mobile-discover-tab'), findsOneWidget);
+
+    // 旋转回竖屏后恢复底部 TabBar，并保留当前 Tab
+    tester.view.physicalSize = const Size(390, 844);
+    await _pumpFrames(tester);
+    expect(find.byType(LiquidGlassBottomBar), findsOneWidget);
+    expect(find.byType(LiquidGlassNavigationRail), findsNothing);
+    expect(find.text('mobile-discover-tab'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

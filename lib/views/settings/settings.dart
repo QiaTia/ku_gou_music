@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/models/settings/settings_model.dart';
 import 'package:ku_gou_music/services/audio_output_service.dart';
+import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:ku_gou_music/services/app_log_service.dart';
 import 'package:window_manager/window_manager.dart';
@@ -33,6 +34,12 @@ class _SettingsPageState extends State<SettingsPage> {
   final SettingsController _settings = Get.find<SettingsController>();
   int _activeTab = 0;
 
+  /// 窄屏时左侧栏改为顶部分组 Tab（与 login_page 断点一致）；
+  /// 手机横屏即使宽度超过 600 也保持移动端顶部分组 Tab
+  bool _isMobileLayout(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 600 ||
+      AppLayout.isPhoneLandscape(context);
+
   @override
   Widget build(BuildContext context) {
     // 隐藏当前平台没有任何可见设置项的分组（如移动端的「系统」分组）
@@ -41,8 +48,7 @@ class _SettingsPageState extends State<SettingsPage> {
         .toList();
     final activeTab =
         sections.isEmpty ? 0 : _activeTab.clamp(0, sections.length - 1);
-    // 与 login_page 一致的移动端断点：窄屏时左侧栏改为顶部分组 Tab
-    final isMobile = MediaQuery.sizeOf(context).width < 600;
+    final isMobile = _isMobileLayout(context);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
@@ -397,7 +403,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final visibleItems = section.items
         .where((item) => _settings.isItemVisible(item))
         .toList();
-    final isMobile = MediaQuery.sizeOf(context).width < 600;
+    final isMobile = _isMobileLayout(context);
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 260),
