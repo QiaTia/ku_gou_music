@@ -24,6 +24,7 @@ import 'store/user.dart';
 import 'utils/layout.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'services/app_log_service.dart';
+import 'services/app_update_service.dart';
 import 'services/audio_output_service.dart';
 import 'services/audio_service.dart';
 import 'services/desktop_lyrics_protocol.dart';
@@ -35,6 +36,7 @@ import 'services/tray_menu_protocol.dart';
 import 'services/tray_menu_service.dart';
 import 'views/desktop_lyrics/desktop_lyrics_window.dart';
 import 'views/mini_player/mini_player_window.dart';
+import 'views/settings/update_dialog.dart';
 import 'views/tray_menu/tray_menu_window.dart';
 
 class DesktopScrollBehavior extends MaterialScrollBehavior {
@@ -124,6 +126,7 @@ Future<void> main(List<String> args) async {
   await GetStorage.init();
   await GetStorage.init(SettingsController.boxName);
   await GetStorage.init('lyric_cache');
+  await GetStorage.init(AppUpdateService.boxName);
 
   // 注册翻译（托盘菜单在 runApp 前构建也需要 .tr）
   // JSON 词典覆盖基础词典；zh_CN 无词典，key 即中文原文
@@ -139,6 +142,9 @@ Future<void> main(List<String> args) async {
   // SettingsController 需先注册（WindowService 内监听设置变化）
   Get.put(SettingsController());
   _applyMobileSystemUi(Get.find<SettingsController>());
+  // 应用更新服务：读取当前版本/平台能力，供设置页检查更新与启动延迟自动检查
+  final updateService = Get.put(AppUpdateService());
+  await updateService.init();
   await WindowService.instance.init(
     minimizeToTray:
         (settingsBox.read<String>('minimizeToTray') ?? 'on') == 'on',
@@ -182,6 +188,34 @@ Future<void> main(List<String> args) async {
         Get.put(TrayMenuService());
       }
       unawaited(WindowService.instance.attachPlaybackListeners());
+    }
+    _scheduleAutoUpdateCheck();
+  });
+}
+
+/// 启动后延迟自动检查更新；仅在 release 构建、设置开启且未被忽略时弹出更新弹窗
+void _scheduleAutoUpdateCheck() {
+  Future<void>.delayed(const Duration(seconds: 4), () async {
+    try {
+      final service = Get.find<AppUpdateService>();
+      // 上次桌面端更新失败（助手已回滚并重启旧版）时提示用户，本次不再消耗检查节流
+      final failure = await service.consumeUpdateFailure();
+      if (failure != null) {
+        debugPrint('[Update] previous update failed: $failure');
+        Get.snackbar(
+          '更新未完成'.tr,
+          '上次更新未能完成，已恢复原版本，请前往发布页手动下载'.tr,
+          duration: const Duration(seconds: 6),
+        );
+        return;
+      }
+      // 已有弹窗时不发起自动检查，避免白白写入 lastCheckAt 消耗当天节流
+      if (Get.isDialogOpen == true) return;
+      if (!await service.shouldAutoPrompt()) return;
+      if (Get.isDialogOpen == true) return;
+      await showUpdateDialog(service: service, manual: false);
+    } catch (e) {
+      debugPrint('[Update] auto check failed: $e');
     }
   });
 }

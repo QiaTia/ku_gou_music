@@ -225,6 +225,9 @@ class SettingsController extends GetxController {
         return Platform.isMacOS;
       case SettingAvailability.web:
         return false; // 非 Web 端
+      case SettingAvailability.appUpdate:
+        // 应用内更新仅支持 Android / Windows / macOS；iOS 与 Linux 隐藏
+        return Platform.isAndroid || Platform.isWindows || Platform.isMacOS;
     }
   }
 

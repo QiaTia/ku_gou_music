@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// 设置项的可用平台（对应 Vue 版 settings.js 中的 available 字段）
-enum SettingAvailability { all, client, desktop, win32, darwin, web }
+enum SettingAvailability { all, client, desktop, win32, darwin, web, appUpdate }
 
 /// 设置项交互类型
 enum SettingItemType {
@@ -406,6 +406,27 @@ List<SettingSection> buildSettingSections() => [
             unavailableText: '仅支持桌面端',
             // 运行期实时生效
             showRefreshHint: false,
+          ),
+          SettingItem(
+            key: 'autoCheckUpdate',
+            label: '自动检查更新',
+            icon: Icons.system_update_alt,
+            type: SettingItemType.toggle,
+            defaultValue: 'on',
+            selectionTitle: '自动检查更新',
+            options: [_on, _off],
+            availability: SettingAvailability.appUpdate,
+            unavailableText: '当前平台不支持应用内更新',
+            showRefreshHint: false,
+          ),
+          SettingItem(
+            key: 'checkUpdate',
+            label: '检查更新',
+            icon: Icons.update,
+            type: SettingItemType.action,
+            customText: '立即检查',
+            availability: SettingAvailability.appUpdate,
+            unavailableText: '当前平台不支持应用内更新',
           ),
         ],
       ),

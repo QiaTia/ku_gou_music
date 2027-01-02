@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/models/settings/settings_model.dart';
+import 'package:ku_gou_music/services/app_update_service.dart';
 import 'package:ku_gou_music/services/audio_output_service.dart';
 import 'package:ku_gou_music/utils/layout.dart';
 import 'package:ku_gou_music/views/home/pc/router/router.dart';
 import 'package:ku_gou_music/services/app_log_service.dart';
+import 'package:ku_gou_music/views/settings/update_dialog.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// 平台不可用的设置项统一给出原因提示并阻止修改。
@@ -353,7 +356,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Text(
-                    'KuGou Music  ·  V1.0.0 - ${_platformName()}',
+                    _versionLabel(),
                     style: TextStyle(
                       fontSize: 11,
                       color: onSurface.withValues(alpha: 0.45),
@@ -486,7 +489,7 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(height: 10),
             Center(
               child: Text(
-                'KuGou Music  ·  V1.0.0 - ${_platformName()}',
+                _versionLabel(),
                 style: TextStyle(
                   fontSize: 11,
                   color: onSurface.withValues(alpha: 0.45),
@@ -508,6 +511,15 @@ class _SettingsPageState extends State<SettingsPage> {
     return 'Unknown';
   }
 
+  String _versionLabel() {
+    final service = Get.isRegistered<AppUpdateService>()
+        ? Get.find<AppUpdateService>()
+        : null;
+    final version = service?.currentVersion ?? '';
+    final shown = version.isEmpty ? '1.0.0' : version;
+    return 'KuGou Music  ·  v$shown - ${_platformName()}';
+  }
+
   // ==================== 交互入口 ====================
 
   void _openSelection(SettingItem item) {
@@ -524,6 +536,12 @@ class _SettingsPageState extends State<SettingsPage> {
         break;
       case 'pwa':
         Get.snackbar('提示'.tr, '请在 Web 环境下安装'.tr);
+        break;
+      case 'checkUpdate':
+        final service = Get.isRegistered<AppUpdateService>()
+            ? Get.find<AppUpdateService>()
+            : Get.put(AppUpdateService());
+        unawaited(showUpdateDialog(service: service, manual: true));
         break;
       default:
         break;

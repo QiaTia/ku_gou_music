@@ -69,6 +69,9 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   hotkey_manager: ^0.4.1
+  package_info_plus: ^10.2.2
+  pub_semver: ^2.2.1
+  ota_update: ^7.1.0
 
 # 本地修复 fork：上游 3.4.2 在 Windows 上并发写缓存索引 JSON 触发 errno 5，
 # 修复点见 third_party/flutter_cache_manager/lib/src/storage/cache_info_repositories/json_cache_info_repository.dart
@@ -121,6 +124,7 @@ flutter:
   assets:
     - assets/
     - assets/i18n/
+    - assets/update/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

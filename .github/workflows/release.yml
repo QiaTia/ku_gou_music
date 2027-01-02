@@ -1,9 +1,9 @@
 # =============================================================================
 #  Release Build — 推送 tag 时自动构建 Windows / macOS / Android 发行版
 # =============================================================================
-#  触发：git push 任意 tag（如 v1.0.0、release/1.0.0）
+#  触发：git push 语义化 tag（vX.Y.Z，如 v1.0.0）；其它格式 tag 会在 prepare 阶段报错
 #  产出：GitHub Release 附件，包含 Windows(x64) / macOS(arm64) /
-#        Android(arm64 APK + 通用 AAB)
+#        Android(arm64 APK + 通用 AAB)，以及供应用内自动更新使用的 latest.json 与 SHA256SUMS.txt
 #
 #  说明：
 #   - 任一构建 job 成功即发布 Release（macOS 失败不阻断 Android/Windows 发版）；
@@ -25,7 +25,7 @@ name: Release Build
 on:
   push:
     tags:
-      - '**'          # 任意 tag 推送均触发；若只需语义化版本可改为 'v*'
+      - 'v*'          # 仅 vX.Y.Z 语义化 tag 触发发版（prepare job 进一步校验格式）
   # 允许手动触发，方便调试 workflow 本身（不会创建 Release）
   workflow_dispatch:
 
@@ -39,11 +39,50 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # Prepare：校验 tag 并计算版本号（version → build-name，build_number → versionCode）
+  # ---------------------------------------------------------------------------
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build_number: ${{ steps.v.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "::error::Release tag 必须为 vX.Y.Z 格式，实际: $TAG"
+              exit 1
+            fi
+            MAJOR="${BASH_REMATCH[1]}"; MINOR="${BASH_REMATCH[2]}"; PATCH="${BASH_REMATCH[3]}"
+          else
+            # workflow_dispatch 调试：沿用 pubspec.yaml 中的 version（如 1.0.0+1 → 1.0.0）
+            VERSION="$(sed -n 's/^version: *\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' pubspec.yaml | head -n1)"
+            if [[ -z "$VERSION" ]]; then
+              echo "::error::无法从 pubspec.yaml 解析版本号"
+              exit 1
+            fi
+            IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+          fi
+          VERSION="$MAJOR.$MINOR.$PATCH"
+          BUILD_NUMBER=$((10#$MAJOR * 1000000 + 10#$MINOR * 1000 + 10#$PATCH))
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VERSION (build $BUILD_NUMBER)"
+
+  # ---------------------------------------------------------------------------
   # Android：仅 arm64 APK + 通用 AAB
   # ---------------------------------------------------------------------------
   build-android:
     name: Android (arm64 APK + AAB)
     runs-on: ubuntu-latest
+    needs: prepare
     # secrets 不能直接在 step 的 if 中引用，需先映射到 env
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -132,7 +171,7 @@ jobs:
           exit 1
 
       - name: Build APK (arm64 only)
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 --build-name ${{ needs.prepare.outputs.version }} --build-number ${{ needs.prepare.outputs.build_number }} --dart-define=APP_VERSION=${{ needs.prepare.outputs.version }}
 
       - name: Rename APK
         run: |
@@ -141,7 +180,7 @@ jobs:
 
       # AAB：Google Play 上架用，单一通用包（不做 ABI 拆分）
       - name: Build App Bundle (AAB)
-        run: flutter build appbundle --release
+        run: flutter build appbundle --release --build-name ${{ needs.prepare.outputs.version }} --build-number ${{ needs.prepare.outputs.build_number }} --dart-define=APP_VERSION=${{ needs.prepare.outputs.version }}
 
       - name: Rename AAB
         run: |
@@ -163,6 +202,7 @@ jobs:
   build-windows:
     name: Windows (x64)
     runs-on: windows-latest
+    needs: prepare
     steps:
       - uses: actions/checkout@v4
 
@@ -177,7 +217,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows (release)
-        run: flutter build windows --release
+        run: flutter build windows --release --build-name ${{ needs.prepare.outputs.version }} --build-number ${{ needs.prepare.outputs.build_number }} --dart-define=APP_VERSION=${{ needs.prepare.outputs.version }}
 
       - name: Package Windows
         shell: pwsh
@@ -197,6 +237,7 @@ jobs:
   build-macos:
     name: macOS (arm64)
     runs-on: macos-15-intel
+    needs: prepare
     env:
       FLUTTER_XCODE_ARCHS: arm64             # 透传 ARCHS=arm64 给 xcodebuild，含 Dart AOT 快照
       FLUTTER_XCODE_CODE_SIGN_STYLE: Manual  # 覆盖工程中的 Automatic 签名，免开发团队
@@ -220,7 +261,10 @@ jobs:
       - name: Build macOS (release)
         run: |
           set -o pipefail
-          flutter build macos --release 2>&1 | tee macos-build.log
+          flutter build macos --release \
+            --build-name "${{ needs.prepare.outputs.version }}" \
+            --build-number "${{ needs.prepare.outputs.build_number }}" \
+            --dart-define=APP_VERSION=${{ needs.prepare.outputs.version }} 2>&1 | tee macos-build.log
 
       # 无论失败在 flutter build、打包还是上传前，都把错误摘要写进 Summary 与注解，
       # 并保留完整日志为 artifact（失败步骤仍会让 build-macos job 判定为失败）
@@ -302,9 +346,14 @@ jobs:
     if: >-
       github.event_name == 'push' && !cancelled() &&
       (needs.build-android.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
-    needs: [build-android, build-windows, build-macos]
+    needs: [prepare, build-android, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         continue-on-error: true
@@ -327,7 +376,21 @@ jobs:
           WINDOWS_RESULT: ${{ needs.build-windows.result }}
           MACOS_RESULT: ${{ needs.build-macos.result }}
         run: |
+          PREV_TAG="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES="$(git log --pretty=format:'- %s (%h)' "${PREV_TAG}..${GITHUB_REF_NAME}")"
+          else
+            CHANGES="$(git log --pretty=format:'- %s (%h)' -n 30 "${GITHUB_REF_NAME}")"
+          fi
           {
+            echo "## 更新内容"
+            echo ""
+            if [ -n "$CHANGES" ]; then
+              echo "$CHANGES"
+            else
+              echo "- 无提交记录"
+            fi
+            echo ""
             echo "## 构建结果"
             echo ""
             echo "- Android: $ANDROID_RESULT"
@@ -345,6 +408,64 @@ jobs:
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Generate update manifest & checksums
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          export PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 - <<'PY'
+          import hashlib, json, os
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ.get("VERSION") or tag.lstrip("v")
+          mapping = {
+              "android-arm64": "kugou-music-android-arm64.apk",
+              "windows-x64": "kugou-music-windows-x64.zip",
+              "macos-arm64": "kugou-music-macos-arm64.zip",
+          }
+          notes = ""
+          if os.path.exists("release-notes.md"):
+              with open("release-notes.md", encoding="utf-8") as f:
+                  notes = f.read()
+
+          assets = {}
+          sums = []
+          for key, name in mapping.items():
+              path = os.path.join("artifacts", name)
+              if not os.path.isfile(path):
+                  continue
+              h = hashlib.sha256()
+              size = 0
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+                      size += len(chunk)
+              digest = h.hexdigest()
+              assets[key] = {
+                  "name": name,
+                  "size": size,
+                  "sha256": digest,
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+              }
+              sums.append(f"{digest}  {name}")
+
+          manifest = {
+              "schema": 1,
+              "version": version,
+              "tag": tag,
+              "publishedAt": os.environ.get("PUBLISHED_AT", ""),
+              "releaseNotes": notes,
+              "releaseUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+          with open("latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          with open("SHA256SUMS.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(sums) + ("\n" if sums else ""))
+          print("latest.json assets:", ", ".join(assets.keys()) or "(none)")
+          PY
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -352,6 +473,9 @@ jobs:
           name: ${{ github.ref_name }}
           body: ${{ steps.notes.outputs.body }}
           generate_release_notes: true
-          files: artifacts/*
+          files: |
+            artifacts/*
+            latest.json
+            SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

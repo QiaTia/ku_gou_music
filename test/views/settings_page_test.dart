@@ -526,7 +526,8 @@ class _MobileSettingsController extends SettingsController {
   @override
   bool isItemVisible(SettingItem item) {
     if (item.availability == SettingAvailability.desktop ||
-        item.availability == SettingAvailability.darwin) {
+        item.availability == SettingAvailability.darwin ||
+        item.availability == SettingAvailability.appUpdate) {
       return false;
     }
     return super.isItemVisible(item);
