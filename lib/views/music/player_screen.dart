@@ -15,6 +15,7 @@ import 'package:ku_gou_music/views/playlist/playlist.controller.dart'
     show SongItemStruct;
 import 'package:ku_gou_music/views/playlist/playlist.dart'
     show collectSongToLike;
+import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
 import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
 
@@ -180,7 +181,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                 },
               ),
               const SizedBox(width: 10),
-              _buildMoreMenu(),
+              _buildMoreMenu(context),
             ],
           ],
         ),
@@ -188,7 +189,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
     );
   }
 
-  Widget _buildMoreMenu() {
+  Widget _buildMoreMenu(BuildContext context) {
     return Obx(() {
       final hasSong = controller.currentSong != null;
       return ValueListenableBuilder<bool>(
@@ -217,6 +218,8 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                 final song = controller.currentSong;
                 if (value == 'like' && song != null) {
                   _likeSong(song);
+                } else if (value == 'playlist' && song != null) {
+                  showAddToPlaylistDialog(context, song);
                 } else if (value == 'fullscreen') {
                   unawaited(
                     _setFullScreen(!WindowService.fullScreenNotifier.value),
@@ -237,6 +240,24 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                       const SizedBox(width: 10),
                       Text(
                         '喜欢'.tr,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'playlist',
+                  enabled: hasSong,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.library_add_outlined,
+                        color: Colors.white70,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '添加到歌单'.tr,
                         style: const TextStyle(color: Colors.white),
                       ),
                     ],

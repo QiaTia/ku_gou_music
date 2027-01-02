@@ -33,5 +33,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSPrefersDisplaySafeAreaCompatibilityMode</key>
+	<true/>
 </dict>
 </plist>

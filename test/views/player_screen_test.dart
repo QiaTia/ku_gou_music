@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,15 +9,62 @@ import 'package:flutter_lyric/flutter_lyric.dart' show LyricView;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:ku_gou_music/api/request/request.dart' as req;
 import 'package:ku_gou_music/controllers/music_controller.dart';
 import 'package:ku_gou_music/controllers/settings_controller.dart';
 import 'package:ku_gou_music/services/audio_service.dart';
 import 'package:ku_gou_music/services/song_cache_service.dart';
 import 'package:ku_gou_music/services/window_service.dart';
+import 'package:ku_gou_music/store/user.dart';
 import 'package:ku_gou_music/views/music/player_screen.dart';
 import 'package:ku_gou_music/views/playlist/playlist.controller.dart';
+import 'package:ku_gou_music/widgets/add_to_playlist_dialog.dart';
 import 'package:ku_gou_music/widgets/desktop_title_bar.dart';
 import 'package:ku_gou_music/widgets/player_artwork_hero.dart';
+
+class _FakePlaylistAdapter implements HttpClientAdapter {
+  final List<RequestOptions> requests = <RequestOptions>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    Map<String, dynamic> body;
+    if (options.path.contains('/v7/get_all_list')) {
+      body = {
+        'status': 1,
+        'data': {
+          'info': [
+            {
+              'name': '我创建的歌单',
+              'listid': 11,
+              'list_create_userid': 888,
+              'count': 3,
+              'pic': '',
+            },
+          ],
+        },
+      };
+    } else if (options.path.contains('/add_song')) {
+      body = {'status': 1};
+    } else {
+      body = {'status': 1, 'data': const <String, dynamic>{}};
+    }
+    return ResponseBody.fromString(
+      jsonEncode(body),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 SongItemStruct _song(String hash, String name) => SongItemStruct(
   hash: hash,
@@ -224,6 +273,7 @@ void main() {
 
       await tester.tap(find.byTooltip('更多'));
       await tester.pumpAndSettle();
+      expect(find.text('添加到歌单'), findsOneWidget);
       expect(find.text('全屏播放'), findsOneWidget);
       await tester.tap(find.text('全屏播放'));
       await pumpFrames(tester, 6);
@@ -250,6 +300,62 @@ void main() {
       expect(WindowService.fullScreenNotifier.value, isFalse);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('桌面播放页更多菜单可将当前歌曲添加到指定歌单', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final originalAdapter = req.dio.httpClientAdapter;
+      final adapter = _FakePlaylistAdapter();
+      req.dio.httpClientAdapter = adapter;
+      userInstance.clearUser();
+      userInstance.onLogin({
+        'token': 'test-token',
+        'userid': 888,
+        'nickname': '测试用户',
+        'pic': '',
+      });
+      try {
+        await tester.pumpWidget(
+          const GetMaterialApp(home: MusicPlayerScreen()),
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+
+        await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('添加到歌单'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AddToPlaylistDialog), findsOneWidget);
+        expect(find.text('我创建的歌单'), findsOneWidget);
+
+        await tester.tap(find.text('我创建的歌单'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final addRequests = adapter.requests
+            .where((r) => r.path.contains('/add_song'))
+            .toList();
+        expect(addRequests, hasLength(1));
+        // 请求拦截层会把 data 编码成 JSON 字符串再交给 Dio
+        final rawData = addRequests.single.data;
+        final data = rawData is String
+            ? jsonDecode(rawData) as Map<String, dynamic>
+            : rawData as Map;
+        expect(data['listid'], 11);
+
+        // 等待添加成功 Snackbar 自动消失，避免测试结束时残留动画 Ticker
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      } finally {
+        userInstance.clearUser();
+        req.dio.httpClientAdapter = originalAdapter;
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('播放页支持使用歌单传入的自定义封面 Hero tag', (tester) async {
